@@ -303,7 +303,7 @@ export function MainScreen({ token, onLogout }: Props) {
         <ProjectSheet
           title="이름 변경"
           submitLabel="저장"
-          initialName={renaming.name}
+          initialName={renaming.fullName.split('/')[1]}
           onSubmit={(name) => rename(renaming, name)}
           onClose={() => setRenaming(null)}
         />
