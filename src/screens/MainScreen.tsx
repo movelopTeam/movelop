@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   type HostInstance,
+  Image,
   Pressable,
+  RefreshControl,
   SectionList,
   StyleSheet,
   Text,
@@ -17,51 +20,142 @@ import { Logo } from '../components/Logo';
 import { Menu } from '../components/Menu';
 import { ProjectRow } from '../components/ProjectRow';
 import { ProjectSheet } from '../components/ProjectSheet';
-import { groupProjects, loadProjects, saveProjects, type Project, type Sort } from '../projects';
+import {
+  createProject,
+  fetchProjects,
+  fetchUser,
+  GitHubError,
+  renameProject,
+  type User,
+} from '../github';
+import {
+  groupProjects,
+  loadCache,
+  loadPins,
+  saveCache,
+  savePins,
+  type Project,
+  type Sort,
+} from '../projects';
 import { colors, font, gutter } from '../theme';
 
 const sortLabels: Record<Sort, string> = { recent: '최근 수정순', name: '이름순' };
 
-export function MainScreen() {
+type Props = {
+  token: string;
+  onLogout: () => void;
+};
+
+export function MainScreen({ token, onLogout }: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
+  const [user, setUser] = useState<User | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [pins, setPins] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
   const [sortMenuY, setSortMenuY] = useState<number | null>(null);
-  const sortButton = useRef<HostInstance>(null);
+  const [profileMenuY, setProfileMenuY] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ project: Project; y: number } | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [creating, setCreating] = useState(false);
+  const sortButton = useRef<HostInstance>(null);
+  const avatar = useRef<HostInstance>(null);
+  const active = useRef(true);
 
   useEffect(() => {
-    loadProjects().then(setProjects);
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
   }, []);
 
+  const showError = useCallback(
+    (error: unknown, title: string) => {
+      const status = error instanceof GitHubError ? error.status : 0;
+      if (status === 401) {
+        Alert.alert('다시 로그인해 주세요', 'GitHub 연결이 끊어졌어요.');
+        onLogout();
+      } else if (status === 422) {
+        Alert.alert(title, '이미 있는 이름이에요.');
+      } else {
+        Alert.alert(title, '잠시 후 다시 시도해 주세요.');
+      }
+    },
+    [onLogout],
+  );
+
+  const load = useCallback(async () => {
+    try {
+      const nextUser = await fetchUser(token);
+      const nextProjects = await fetchProjects(token, nextUser.login);
+      if (!active.current) return; // 불러오는 중에 로그아웃한 경우
+      setUser(nextUser);
+      setProjects(nextProjects);
+      setFailed(false);
+      saveCache({ user: nextUser, projects: nextProjects });
+    } catch (error) {
+      if (!active.current) return;
+      setFailed(true);
+      showError(error, '목록을 불러오지 못했어요');
+    }
+  }, [token, showError]);
+
+  useEffect(() => {
+    const start = async () => {
+      const [cache, savedPins] = await Promise.all([loadCache(), loadPins()]);
+      setPins(savedPins);
+      if (cache) {
+        setUser(cache.user);
+        setProjects(cache.projects);
+      }
+      await load();
+    };
+    start();
+  }, [load]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
   const update = (next: Project[]) => {
+    if (!user) return;
     setProjects(next);
-    saveProjects(next).catch(() => Alert.alert('저장하지 못했어요'));
+    saveCache({ user, projects: next });
   };
 
-  const edit = (id: string, change: Partial<Project>) =>
-    update((projects ?? []).map((p) => (p.id === id ? { ...p, ...change } : p)));
-
-  const create = (name: string) => {
-    const now = Date.now();
-    update([...(projects ?? []), { id: String(now), name, updatedAt: now, pinned: false }]);
-    setCreating(false);
+  const togglePin = (id: string) => {
+    const next = pins.includes(id) ? pins.filter((pin) => pin !== id) : [...pins, id];
+    setPins(next);
+    savePins(next);
   };
 
-  const confirmDelete = (project: Project) =>
-    Alert.alert(`${project.name} 삭제`, '삭제하면 되돌릴 수 없어요.', [
-      { text: '취소', style: 'cancel' },
-      {
-        text: '삭제',
-        style: 'destructive',
-        onPress: () => update((projects ?? []).filter((p) => p.id !== project.id)),
-      },
-    ]);
+  const create = async (name: string) => {
+    if (!user) return;
+    try {
+      const project = await createProject(token, user.login, name);
+      update([project, ...(projects ?? [])]);
+      setCreating(false);
+    } catch (error) {
+      showError(error, '프로젝트를 만들지 못했어요');
+    }
+  };
+
+  const rename = async (project: Project, name: string) => {
+    if (!user) return;
+    try {
+      const renamed = await renameProject(token, user.login, project, name);
+      update((projects ?? []).map((p) => (p.id === project.id ? renamed : p)));
+      setRenaming(null);
+    } catch (error) {
+      showError(error, '이름을 바꾸지 못했어요');
+    }
+  };
 
   const empty = projects?.length === 0;
 
@@ -69,9 +163,16 @@ export function MainScreen() {
     <View style={[styles.screen, { paddingTop: Math.max(insets.top - 6, 8) }]}>
       <View style={styles.header}>
         <Logo />
-        <View style={styles.avatar} />
+        <Pressable
+          ref={avatar}
+          accessibilityRole="button"
+          accessibilityLabel="프로필 메뉴"
+          hitSlop={8}
+          onPress={() => avatar.current?.measureInWindow((_x, y) => setProfileMenuY(y))}
+        >
+          <Image source={user ? { uri: user.avatarUrl } : undefined} style={styles.avatar} />
+        </Pressable>
       </View>
-      <Text style={styles.title}>프로젝트</Text>
 
       {empty ? (
         <>
@@ -119,12 +220,24 @@ export function MainScreen() {
           <SectionList
             style={styles.list}
             contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-            sections={projects ? groupProjects(projects, query, sort) : []}
+            sections={projects ? groupProjects(projects, pins, query, sort) : []}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.sub} />
+            }
             keyExtractor={(p) => p.id}
             stickySectionHeadersEnabled={false}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            ListEmptyComponent={
+              projects ? (
+                <Text style={styles.noResults}>검색 결과가 없어요</Text>
+              ) : failed ? (
+                <Text style={styles.noResults}>목록을 불러오지 못했어요</Text>
+              ) : (
+                <ActivityIndicator style={styles.loading} color={colors.sub} />
+              )
+            }
             renderSectionHeader={({ section }) => (
               <Text style={styles.section}>{section.title}</Text>
             )}
@@ -146,15 +259,12 @@ export function MainScreen() {
           width={218}
           onClose={() => setMenu(null)}
           items={[
-            { label: '이름 변경', onPress: () => setRenaming(menu.project) },
+            ...(menu.project.canRename
+              ? [{ label: '이름 변경', onPress: () => setRenaming(menu.project) }]
+              : []),
             {
-              label: menu.project.pinned ? '고정 해제' : '상단에 고정',
-              onPress: () => edit(menu.project.id, { pinned: !menu.project.pinned }),
-            },
-            {
-              label: '삭제',
-              color: colors.danger,
-              onPress: () => confirmDelete(menu.project),
+              label: pins.includes(menu.project.id) ? '고정 해제' : '상단에 고정',
+              onPress: () => togglePin(menu.project.id),
             },
           ]}
         />
@@ -172,6 +282,15 @@ export function MainScreen() {
           }))}
         />
       )}
+      {profileMenuY !== null && (
+        <Menu
+          y={profileMenuY}
+          offset={42}
+          width={162}
+          onClose={() => setProfileMenuY(null)}
+          items={[{ label: '로그아웃', onPress: onLogout }]}
+        />
+      )}
       {creating && (
         <ProjectSheet
           title="새 프로젝트"
@@ -185,10 +304,7 @@ export function MainScreen() {
           title="이름 변경"
           submitLabel="저장"
           initialName={renaming.name}
-          onSubmit={(name) => {
-            edit(renaming.id, { name });
-            setRenaming(null);
-          }}
+          onSubmit={(name) => rename(renaming, name)}
           onClose={() => setRenaming(null)}
         />
       )}
@@ -205,16 +321,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#000000' },
-  title: {
-    marginTop: 16,
-    fontFamily: font,
-    fontSize: 34,
-    lineHeight: 43,
-    fontWeight: '700',
-    letterSpacing: -1,
-    color: colors.text,
-  },
-  tools: { marginTop: 15, height: 44, flexDirection: 'row', gap: 8 },
+  tools: { marginTop: 16, height: 44, flexDirection: 'row', gap: 8 },
   search: {
     flex: 1,
     paddingLeft: 14,
@@ -227,6 +334,8 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     minWidth: 0,
+    outlineStyle: 'solid',
+    outlineWidth: 0,
     height: 44,
     paddingVertical: 0,
     paddingRight: 12,
@@ -254,6 +363,15 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.sub,
   },
+  noResults: {
+    marginTop: 44,
+    fontFamily: font,
+    fontSize: 16,
+    lineHeight: 22,
+    textAlign: 'center',
+    color: colors.sub,
+  },
+  loading: { marginTop: 44 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   emptyTitle: {
     fontFamily: font,

@@ -5,7 +5,7 @@ export function SplashScreen({ onDone }: { onDone: () => void }) {
   const dark = useColorScheme() === 'dark';
 
   useEffect(() => {
-    const timer = setTimeout(onDone, 1200);
+    const timer = setTimeout(onDone, 600);
     return () => clearTimeout(timer);
   }, [onDone]);
 

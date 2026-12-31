@@ -1,43 +1,41 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { User } from './github';
 
 export type Project = {
   id: string;
   name: string;
+  fullName: string;
   updatedAt: number;
-  pinned: boolean;
+  canRename: boolean;
 };
 
 export type Sort = 'recent' | 'name';
 
-const KEY = 'projects';
-const MINUTE = 60 * 1000;
-const DAY = 24 * 60 * MINUTE;
+export type Cache = { user: User; projects: Project[] };
 
-// 서버 연결 전까지 쓰는 초기 목록
-function seed(): Project[] {
-  const now = Date.now();
-  return [
-    { id: '1', name: 'movelop-app', updatedAt: now - 12 * MINUTE, pinned: true },
-    { id: '2', name: 'relay-server', updatedAt: now - 95 * MINUTE, pinned: false },
-    { id: '3', name: 'portfolio', updatedAt: now - 1 * DAY, pinned: false },
-    { id: '4', name: 'weather-widget', updatedAt: now - 2 * DAY - 220 * MINUTE, pinned: false },
-    { id: '5', name: 'design-tokens', updatedAt: now - 4 * DAY - 140 * MINUTE, pinned: false },
-    { id: '6', name: 'lunch-bot', updatedAt: now - 11 * DAY, pinned: false },
-  ];
-}
+const CACHE = 'cache';
+const PINS = 'pins';
+const DAY = 24 * 60 * 60 * 1000;
 
-export async function loadProjects(): Promise<Project[]> {
+async function read<T>(key: string): Promise<T | null> {
   try {
-    const saved = await AsyncStorage.getItem(KEY);
-    return saved ? JSON.parse(saved) : seed();
+    const saved = await AsyncStorage.getItem(key);
+    return saved ? JSON.parse(saved) : null;
   } catch {
-    return seed();
+    return null;
   }
 }
 
-export function saveProjects(projects: Project[]) {
-  return AsyncStorage.setItem(KEY, JSON.stringify(projects));
-}
+const write = (key: string, value: unknown) =>
+  AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
+
+// 앱을 켜자마자 보여줄 마지막 목록
+export const loadCache = () => read<Cache>(CACHE);
+export const saveCache = (cache: Cache) => write(CACHE, cache);
+export const clearCache = () => AsyncStorage.removeItem(CACHE).catch(() => {});
+
+export const loadPins = async () => (await read<string[]>(PINS)) ?? [];
+export const savePins = (ids: string[]) => write(PINS, ids);
 
 function daysAgo(time: number) {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -60,7 +58,12 @@ export function formatTime(time: number) {
   return `${prefix}${date.getMonth() + 1}월 ${date.getDate()}일 ${clock}`;
 }
 
-export function groupProjects(projects: Project[], query: string, sort: Sort) {
+export function groupProjects(
+  projects: Project[],
+  pins: string[],
+  query: string,
+  sort: Sort,
+) {
   const keyword = query.trim().toLowerCase();
   const list = projects
     .filter((p) => p.name.toLowerCase().includes(keyword))
@@ -68,8 +71,8 @@ export function groupProjects(projects: Project[], query: string, sort: Sort) {
       sort === 'name' ? a.name.localeCompare(b.name) : b.updatedAt - a.updatedAt,
     );
 
-  const rest = list.filter((p) => !p.pinned);
-  const sections = [{ title: '고정됨', data: list.filter((p) => p.pinned) }];
+  const rest = list.filter((p) => !pins.includes(p.id));
+  const sections = [{ title: '고정됨', data: list.filter((p) => pins.includes(p.id)) }];
 
   if (sort === 'name') {
     sections.push({ title: '전체', data: rest });
