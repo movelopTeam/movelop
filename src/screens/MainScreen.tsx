@@ -14,11 +14,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '../components/Button';
-import { ChevronDownIcon, PlusIcon, SearchIcon } from '../components/Icons';
+import { PlusIcon, SearchIcon } from '../components/Icons';
 import { Logo } from '../components/Logo';
 import { Menu } from '../components/Menu';
 import { ProjectRow } from '../components/ProjectRow';
-import { ProjectSheet } from '../components/ProjectSheet';
+import { NameSheet } from '../components/NameSheet';
 import {
   createProject,
   fetchProjects,
@@ -34,12 +34,9 @@ import {
   saveCache,
   savePins,
   type Project,
-  type Sort,
 } from '../projects';
 import { Text } from '../components/Text';
 import { colors, gutter, inputFont } from '../theme';
-
-const sortLabels: Record<Sort, string> = { recent: '최근 수정순', name: '이름순' };
 
 type Props = {
   token: string;
@@ -57,13 +54,10 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<Sort>('recent');
-  const [sortMenuY, setSortMenuY] = useState<number | null>(null);
   const [profileMenuY, setProfileMenuY] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ project: Project; y: number } | null>(null);
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [creating, setCreating] = useState(false);
-  const sortButton = useRef<HostInstance>(null);
   const avatar = useRef<HostInstance>(null);
   const active = useRef(true);
 
@@ -137,7 +131,7 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
   };
 
   const create = async (name: string) => {
-    if (!user) return;
+    if (!user || !isRepoName(name)) return;
     try {
       const project = await createProject(token, user.login, name);
       update([project, ...(projects ?? [])]);
@@ -148,7 +142,7 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
   };
 
   const rename = async (project: Project, name: string) => {
-    if (!user) return;
+    if (!user || !isRepoName(name)) return;
     try {
       const renamed = await renameProject(token, user.login, project, name);
       update((projects ?? []).map((p) => (p.id === project.id ? renamed : p)));
@@ -192,36 +186,24 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
         </>
       ) : (
         <>
-          <View style={styles.tools}>
-            <View style={styles.search}>
-              <SearchIcon />
-              <TextInput
-                style={[styles.searchInput, { fontFamily: inputFont(query) }]}
-                value={query}
-                onChangeText={setQuery}
-                placeholder="프로젝트 검색"
-                placeholderTextColor={colors.placeholder}
-                accessibilityLabel="프로젝트 검색"
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-            </View>
-            <Pressable
-              ref={sortButton}
-              accessibilityRole="button"
-              accessibilityLabel={`정렬, ${sortLabels[sort]}`}
-              style={styles.sort}
-              onPress={() => sortButton.current?.measureInWindow((_x, y) => setSortMenuY(y))}
-            >
-              <Text style={styles.sortLabel}>{sortLabels[sort]}</Text>
-              <ChevronDownIcon />
-            </Pressable>
+          <View style={styles.search}>
+            <SearchIcon />
+            <TextInput
+              style={[styles.searchInput, { fontFamily: inputFont(query) }]}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="프로젝트 검색"
+              placeholderTextColor={colors.placeholder}
+              accessibilityLabel="프로젝트 검색"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
           </View>
           <SectionList
             style={styles.list}
             contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-            sections={projects ? groupProjects(projects, pins, query, sort) : []}
+            sections={projects ? groupProjects(projects, pins, query) : []}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.sub} />
             }
@@ -271,19 +253,6 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
           ]}
         />
       )}
-      {sortMenuY !== null && (
-        <Menu
-          y={sortMenuY}
-          offset={50}
-          width={162}
-          onClose={() => setSortMenuY(null)}
-          items={(['recent', 'name'] as const).map((value) => ({
-            label: sortLabels[value],
-            selected: value === sort,
-            onPress: () => setSort(value),
-          }))}
-        />
-      )}
       {profileMenuY !== null && (
         <Menu
           y={profileMenuY}
@@ -294,16 +263,18 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
         />
       )}
       {creating && (
-        <ProjectSheet
+        <NameSheet
           title="새 프로젝트"
+          {...nameField}
           submitLabel="만들기"
           onSubmit={create}
           onClose={() => setCreating(false)}
         />
       )}
       {renaming && (
-        <ProjectSheet
+        <NameSheet
           title="이름 변경"
+          {...nameField}
           submitLabel="저장"
           initialName={renaming.fullName.split('/')[1]}
           onSubmit={(name) => rename(renaming, name)}
@@ -312,6 +283,14 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
       )}
     </View>
   );
+}
+
+const nameField = { label: '프로젝트 이름', placeholder: 'my-app', maxLength: 100 };
+
+function isRepoName(name: string) {
+  const valid = /^[\w.-]+$/.test(name);
+  if (!valid) Alert.alert('쓸 수 없는 이름이에요', '영문, 숫자, -, _, . 만 쓸 수 있어요.');
+  return valid;
 }
 
 const styles = StyleSheet.create({
@@ -323,9 +302,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#000000' },
-  tools: { marginTop: 16, height: 44, flexDirection: 'row', gap: 8 },
   search: {
-    flex: 1,
+    marginTop: 16,
+    height: 44,
     paddingLeft: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -344,17 +323,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.text,
   },
-  sort: {
-    width: 120,
-    paddingLeft: 14,
-    paddingRight: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 12,
-    backgroundColor: colors.field,
-  },
-  sortLabel: { fontSize: 15, fontWeight: '500', color: colors.text },
   list: { flex: 1, marginTop: 4 },
   section: {
     marginTop: 20,

@@ -15,8 +15,11 @@ export type DeviceCode = {
 };
 
 export class GitHubError extends Error {
-  constructor(readonly status: number) {
-    super(`GitHub ${status}`);
+  constructor(
+    readonly status: number,
+    message = `GitHub ${status}`,
+  ) {
+    super(message);
   }
 }
 
@@ -122,7 +125,10 @@ async function request(
     },
     body: body && JSON.stringify(body),
   });
-  if (!response.ok) throw new GitHubError(response.status);
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new GitHubError(response.status, error?.message);
+  }
   return response;
 }
 
@@ -180,27 +186,107 @@ export async function renameProject(
   return toProject(repo, login);
 }
 
-type Tree = { tree: { path: string; type: string; sha: string; size?: number }[] };
+const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
-export async function fetchFiles(token: string, project: Project): Promise<RepoFile[]> {
-  const branch = encodeURIComponent(project.branch);
+type TreeItem = { path: string; type: string; mode: string; sha: string; size?: number };
+
+// 브랜치 맨 끝 커밋의 sha
+export async function fetchHead(token: string, project: Project): Promise<string> {
+  const ref = await api(
+    token,
+    `/repos/${project.fullName}/git/ref/heads/${encodePath(project.branch)}?_=${Date.now()}`,
+  );
+  return ref.object.sha;
+}
+
+export const fetchTree = (
+  token: string,
+  project: Project,
+  commit: string,
+): Promise<{ tree: TreeItem[]; truncated: boolean }> =>
+  api(token, `/repos/${project.fullName}/git/trees/${commit}?recursive=1`);
+
+export type FileList = { commit: string; files: RepoFile[] };
+
+export async function fetchFiles(token: string, project: Project): Promise<FileList> {
   try {
-    const data: Tree = await api(
-      token,
-      `/repos/${project.fullName}/git/trees/${branch}?recursive=1&_=${Date.now()}`,
-    );
-    return data.tree
+    const commit = await fetchHead(token, project);
+    const { tree } = await fetchTree(token, project, commit);
+    const files = tree
       .filter((item) => item.type !== 'commit') // 다른 레포를 가리키는 서브모듈
-      .map(({ path, type, sha, size }) => ({ path, sha, size: size ?? 0, folder: type === 'tree' }));
+      .map(({ path, type, mode, sha, size }) => ({
+        path,
+        sha,
+        mode,
+        size: size ?? 0,
+        folder: type === 'tree',
+      }));
+    return { commit, files };
   } catch (error) {
-    if (error instanceof GitHubError && error.status === 409) return []; // 커밋이 없는 레포
+    if (error instanceof GitHubError && error.status === 409) return { commit: '', files: [] }; // 커밋이 없는 레포
     throw error;
   }
 }
 
-export async function fetchCode(token: string, project: Project, file: RepoFile) {
-  const response = await request(token, `/repos/${project.fullName}/git/blobs/${file.sha}`, {
+export async function fetchCode(token: string, project: Project, sha: string) {
+  const response = await request(token, `/repos/${project.fullName}/git/blobs/${sha}`, {
     accept: 'application/vnd.github.raw+json',
   });
   return response.text();
+}
+
+// 파일 원본을 앱 밖에서 바로 내려받을 때 쓰는 주소와 머리글
+export const rawFile = (token: string, project: Project, sha: string) => ({
+  url: `${API}/repos/${project.fullName}/git/blobs/${sha}`,
+  headers: {
+    Accept: 'application/vnd.github.raw+json',
+    Authorization: `Bearer ${token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  },
+});
+
+// from 뒤에 to까지 쌓인 커밋 수
+export async function countCommits(token: string, project: Project, from: string, to: string) {
+  const data = await api(token, `/repos/${project.fullName}/compare/${from}...${to}?per_page=1`);
+  return data.ahead_by as number;
+}
+
+export type Upload = { path: string; mode: string; text: string };
+
+// parent 바로 다음에 커밋을 만들어 올린다. newBranch가 있으면 그 이름의 브랜치를 새로 만든다.
+// 그 사이 브랜치가 바뀌었으면 덮어쓰지 않고 GitHub가 422로 거절한다
+export async function push(
+  token: string,
+  project: Project,
+  { parent, files, message, newBranch }: {
+    parent: string;
+    files: Upload[];
+    message: string;
+    newBranch?: string;
+  },
+) {
+  const git = `/repos/${project.fullName}/git`;
+  const before = await api(token, `${git}/commits/${parent}`);
+  const tree = await api(token, `${git}/trees`, {
+    method: 'POST',
+    body: {
+      base_tree: before.tree.sha,
+      tree: files.map(({ path, mode, text }) => ({ path, mode, type: 'blob', content: text })),
+    },
+  });
+  const commit = await api(token, `${git}/commits`, {
+    method: 'POST',
+    body: { message, tree: tree.sha, parents: [parent] },
+  });
+  if (newBranch) {
+    await api(token, `${git}/refs`, {
+      method: 'POST',
+      body: { ref: `refs/heads/${newBranch}`, sha: commit.sha },
+    });
+  } else {
+    await api(token, `${git}/refs/heads/${encodePath(project.branch)}`, {
+      method: 'PATCH',
+      body: { sha: commit.sha, force: false },
+    });
+  }
 }

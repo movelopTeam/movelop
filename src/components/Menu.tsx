@@ -2,14 +2,12 @@ import { useEffect } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { colors, gutter } from '../theme';
 import { Text } from './Text';
-import { CheckIcon } from './Icons';
 
 const ITEM_HEIGHT = 44;
 
 export type MenuItem = {
   label: string;
   color?: string;
-  selected?: boolean;
   onPress: () => void;
 };
 
@@ -48,7 +46,6 @@ export function Menu({ y, offset, width, items, onClose }: Props) {
           <Pressable
             key={item.label}
             accessibilityRole="button"
-            accessibilityState={{ selected: item.selected }}
             style={styles.item}
             onPress={() => {
               onClose();
@@ -58,7 +55,6 @@ export function Menu({ y, offset, width, items, onClose }: Props) {
             <Text style={[styles.label, item.color ? { color: item.color } : null]}>
               {item.label}
             </Text>
-            {item.selected && <CheckIcon />}
           </Pressable>
         ))}
       </View>

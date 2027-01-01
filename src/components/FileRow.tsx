@@ -8,9 +8,14 @@ import { Text } from './Text';
 
 const INDENT = 24;
 
-type Props = { file: FileNode; open: boolean; onPress: (file: FileNode) => void };
+type Props = {
+  file: FileNode;
+  open: boolean;
+  mark?: 'changed' | 'added';
+  onPress: (file: FileNode) => void;
+};
 
-export const FileRow = memo(function FileRow({ file, open, onPress }: Props) {
+export const FileRow = memo(function FileRow({ file, open, mark, onPress }: Props) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -22,11 +27,25 @@ export const FileRow = memo(function FileRow({ file, open, onPress }: Props) {
       {Array.from({ length: file.depth }, (_, level) => (
         <View key={level} style={[styles.guide, { left: gutter + 8 + level * INDENT }]} />
       ))}
+      {mark && !file.folder && (
+        <View style={[styles.changedRow, { left: gutter + file.depth * INDENT + 16 }]} />
+      )}
       <View style={styles.chevron}>{file.folder && <TreeChevronIcon open={open} />}</View>
       <View style={styles.icon}>{file.folder ? <FolderIcon /> : <FileIcon name={file.name} />}</View>
-      <Text style={[styles.name, file.folder && styles.folder]} numberOfLines={1}>
+      <Text
+        style={[styles.name, file.folder && styles.folder, mark && !file.folder && styles.changed]}
+        numberOfLines={1}
+      >
         {file.name}
       </Text>
+      {mark &&
+        (file.folder ? (
+          <View style={styles.dot} />
+        ) : (
+          <View style={styles.tag}>
+            <Text style={styles.tagText}>{mark === 'added' ? '추가됨' : '수정됨'}</Text>
+          </View>
+        ))}
     </Pressable>
   );
 });
@@ -38,4 +57,21 @@ const styles = StyleSheet.create({
   icon: { width: 28, alignItems: 'center' },
   name: { flex: 1, fontSize: 16, lineHeight: 22, color: colors.text },
   folder: { fontWeight: '600' },
+  changed: { fontWeight: '600', color: colors.navy },
+  changedRow: {
+    position: 'absolute',
+    top: 2,
+    right: gutter - 8,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: colors.changedField,
+  },
+  dot: { width: 8, height: 8, marginRight: 6, borderRadius: 4, backgroundColor: colors.navy },
+  tag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: colors.navy,
+  },
+  tagText: { fontSize: 10, lineHeight: 14, fontWeight: '500', color: '#FFFFFF' },
 });

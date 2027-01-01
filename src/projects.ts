@@ -10,15 +10,13 @@ export type Project = {
   canRename: boolean;
 };
 
-export type Sort = 'recent' | 'name';
-
 export type Cache = { user: User; projects: Project[] };
 
 const CACHE = 'cache-2'; // Project 모양이 바뀌면 숫자를 올린다
 const PINS = 'pins';
 const DAY = 24 * 60 * 60 * 1000;
 
-async function read<T>(key: string): Promise<T | null> {
+export async function read<T>(key: string): Promise<T | null> {
   try {
     const saved = await AsyncStorage.getItem(key);
     return saved ? JSON.parse(saved) : null;
@@ -27,7 +25,7 @@ async function read<T>(key: string): Promise<T | null> {
   }
 }
 
-const write = (key: string, value: unknown) =>
+export const write = (key: string, value: unknown) =>
   AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
 
 // 앱을 켜자마자 보여줄 마지막 목록
@@ -59,34 +57,21 @@ export function formatTime(time: number) {
   return `${prefix}${date.getMonth() + 1}월 ${date.getDate()}일 ${clock}`;
 }
 
-export function groupProjects(
-  projects: Project[],
-  pins: string[],
-  query: string,
-  sort: Sort,
-) {
+// 고정한 것 먼저, 그다음 최근 수정순
+export function groupProjects(projects: Project[], pins: string[], query: string) {
   const keyword = query.trim().toLowerCase();
   const list = projects
     .filter((p) => p.name.toLowerCase().includes(keyword))
-    .sort((a, b) =>
-      sort === 'name' ? a.name.localeCompare(b.name) : b.updatedAt - a.updatedAt,
-    );
-
+    .sort((a, b) => b.updatedAt - a.updatedAt);
   const rest = list.filter((p) => !pins.includes(p.id));
-  const sections = [{ title: '고정됨', data: list.filter((p) => pins.includes(p.id)) }];
 
-  if (sort === 'name') {
-    sections.push({ title: '전체', data: rest });
-  } else {
-    sections.push(
-      { title: '오늘', data: rest.filter((p) => daysAgo(p.updatedAt) <= 0) },
-      {
-        title: '지난 7일',
-        data: rest.filter((p) => daysAgo(p.updatedAt) > 0 && daysAgo(p.updatedAt) <= 7),
-      },
-      { title: '이전', data: rest.filter((p) => daysAgo(p.updatedAt) > 7) },
-    );
-  }
-
-  return sections.filter((s) => s.data.length > 0);
+  return [
+    { title: '고정됨', data: list.filter((p) => pins.includes(p.id)) },
+    { title: '오늘', data: rest.filter((p) => daysAgo(p.updatedAt) <= 0) },
+    {
+      title: '지난 7일',
+      data: rest.filter((p) => daysAgo(p.updatedAt) > 0 && daysAgo(p.updatedAt) <= 7),
+    },
+    { title: '이전', data: rest.filter((p) => daysAgo(p.updatedAt) > 7) },
+  ].filter((section) => section.data.length > 0);
 }

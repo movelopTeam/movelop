@@ -1,11 +1,12 @@
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { colors, gutter } from '../theme';
 import { BackIcon } from './Icons';
 import { Text } from './Text';
 
-type Props = { title: string; subtitle: string; onBack: () => void };
+type Props = { title: string; subtitle: string; onBack: () => void; children?: ReactNode };
 
-export function WorkHeader({ title, subtitle, onBack }: Props) {
+export function WorkHeader({ title, subtitle, onBack, children }: Props) {
   return (
     <View style={styles.header}>
       <Pressable
@@ -26,6 +27,7 @@ export function WorkHeader({ title, subtitle, onBack }: Props) {
           </Text>
         )}
       </View>
+      {children}
     </View>
   );
 }

@@ -1,95 +1,95 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  BackHandler,
-  FlatList,
+  Alert,
+  Pressable,
   StyleSheet,
-  Text as NativeText,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CodeEditor, type EditStart } from '../components/CodeEditor';
+import {
+  CodeLine,
+  CodeList,
+  colAt,
+  LINE,
+  longestOf,
+  markOf,
+  MAX_WIDTH,
+  numberWidthOf,
+  widthOf,
+} from '../components/CodeList';
+import { EditButton, HeaderButton } from '../components/HeaderButton';
+import { SelectionLayer } from '../components/SelectionLayer';
 import { Text } from '../components/Text';
 import { WorkHeader } from '../components/WorkHeader';
+import { type Draft, isEditable } from '../drafts';
+import { bodyOf, type Cursor } from '../editor';
 import { fileName, folderName, type RepoFile } from '../files';
 import { fetchCode, GitHubError } from '../github';
-import { highlight, type Token } from '../highlight';
+import { highlight, TAB } from '../highlight';
 import type { Project } from '../projects';
-import { codeFont, colors } from '../theme';
+import { extend, selectAt, selectedText, type Selection } from '../selection';
+import { colors } from '../theme';
+import { useBack } from './useBack';
 
-const LINE = 24;
 const MAX_SIZE = 1_000_000;
-const MAX_WIDTH = 5000; // 한 줄이 아주 긴 파일은 여기서 …로 자른다
-const IMAGE = /\.(png|jpe?g|gif|webp|ico|icns|bmp|heic)$/i;
+const MAX_EDIT_SIZE = 500_000;
+const SYMLINK = '120000';
 
 type Props = {
   token: string;
   project: Project;
   file: RepoFile;
+  draft?: Draft;
+  changes: number;
+  created?: boolean; // 방금 만든 파일이라 바로 고치기 시작한다
+  onSave: (base: string, text: string) => void;
+  onChanges: () => void;
   onBack: () => void;
   onExpired: () => void;
 };
 
-type LineProps = {
-  number: number;
-  tokens: Token[];
-  numberWidth: number;
-  pin: Animated.AnimatedInterpolation<number>;
-};
-
-const Line = memo(function Line({ number, tokens, numberWidth, pin }: LineProps) {
-  return (
-    <View style={styles.line}>
-      <NativeText style={[styles.code, { left: numberWidth + 7 }]} numberOfLines={1}>
-        {tokens.map((token, index) => (
-          <NativeText
-            key={index}
-            style={{ color: token.color, fontWeight: token.bold ? '700' : '400' }}
-          >
-            {token.text}
-          </NativeText>
-        ))}
-      </NativeText>
-      <Animated.View
-        style={[styles.number, { width: numberWidth, transform: [{ translateX: pin }] }]}
-      >
-        <NativeText style={styles.numberText}>{number}</NativeText>
-      </Animated.View>
-    </View>
-  );
-});
-
-// 한글 같은 넓은 글자는 두 칸으로 센다
-function columns(tokens: Token[]) {
-  let count = 0;
-  for (const { text } of tokens) {
-    for (const char of text) count += char.charCodeAt(0) > 0x10ff ? 2 : 1;
-  }
-  return count;
-}
-
-export function CodeScreen({ token, project, file, onBack, onExpired }: Props) {
+export function CodeScreen({
+  token,
+  project,
+  file,
+  draft,
+  changes,
+  created = false,
+  onSave,
+  onChanges,
+  onBack,
+  onExpired,
+}: Props) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const [lines, setLines] = useState<Token[][] | null>(null);
+  const [fetched, setFetched] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const scrollX = useRef(new Animated.Value(0)).current;
-  // 옆으로 밀어도 줄 번호는 제자리에 둔다
-  const pin = useRef(
-    scrollX.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolateLeft: 'clamp' }),
-  ).current;
+  const [original, setOriginal] = useState(created ? '' : null); // 고치기 시작할 때의 내용
+  const [start, setStart] = useState<EditStart | undefined>(
+    created ? { from: { line: 0, col: 0 }, to: { line: 0, col: 0 } } : undefined,
+  );
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const { width } = useWindowDimensions();
+  const view = useRef({ top: 0, left: 0, height: 0 });
+
+  const base = draft?.base ?? fetched;
+  const code = draft?.text ?? fetched;
+  const needed = code === null;
 
   useEffect(() => {
+    if (!needed) return;
     let active = true;
     const load = async () => {
-      if (IMAGE.test(file.path)) return setMessage('코드 파일이 아니라서 열 수 없어요');
       if (file.size > MAX_SIZE) return setMessage('파일이 너무 커서 열 수 없어요');
       try {
-        const source = await fetchCode(token, project, file);
+        const source = await fetchCode(token, project, file.sha);
         if (!active) return;
         if (source.includes('\0')) setMessage('코드 파일이 아니라서 열 수 없어요');
-        else setLines(highlight(file.path, source));
+        else setFetched(source);
       } catch (error) {
         if (!active) return;
         if (error instanceof GitHubError && error.status === 401) onExpired();
@@ -100,51 +100,165 @@ export function CodeScreen({ token, project, file, onBack, onExpired }: Props) {
     return () => {
       active = false;
     };
-  }, [token, project, file, onExpired]);
+  }, [needed, token, project, file, onExpired]);
 
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
-      return true;
-    });
-    return () => back.remove();
-  }, [onBack]);
+  const cancel = () => {
+    if (original === null || base === null) return;
+    const discard = () => {
+      onSave(base, original);
+      setOriginal(null);
+    };
+    Alert.alert('수정을 취소할까요?', '이번에 고친 내용이 사라져요.', [
+      { text: '계속 수정', style: 'cancel' },
+      { text: '수정 취소', style: 'destructive', onPress: discard },
+    ]);
+  };
 
-  const numberWidth = Math.max(37, String(lines?.length ?? 0).length * 7 + 15);
-  const longest = lines?.reduce((max, line) => Math.max(max, columns(line)), 0) ?? 0;
-  const contentWidth = Math.max(width, Math.min(numberWidth + 7 + longest * 8.5 + 16, MAX_WIDTH));
+  useBack(original !== null ? cancel : selection ? () => setSelection(null) : onBack);
+
+  const editing = original !== null;
+  const lines = useMemo(() => {
+    if (code === null || editing) return null;
+    const all = highlight(file.path, code);
+    return all.length > 1 && all[all.length - 1].length === 0 ? all.slice(0, -1) : all;
+  }, [file.path, code, editing]);
+  const longest = useMemo(() => longestOf(lines ?? []), [lines]);
+  const numberWidth = numberWidthOf(lines?.length ?? 0);
+  const firstLine = Math.round(view.current.top / LINE);
+  const codeLeft = numberWidth + 7;
+  const source = useMemo(() => (code ?? '').split('\n'), [code]);
+
+  const edit = (from?: EditStart) => {
+    if (code === null || base === null) return;
+    if (file.size > MAX_EDIT_SIZE) {
+      Alert.alert('고칠 수 없는 파일이에요', '파일이 너무 커요.');
+    } else if (file.mode === SYMLINK || (!draft && !isEditable(base, file.size))) {
+      Alert.alert('고칠 수 없는 파일이에요', 'UTF-8로 저장된 글자 파일만 고칠 수 있어요.');
+    } else if (longest * 8.5 > MAX_WIDTH - 200 || code.includes(TAB)) {
+      Alert.alert('고칠 수 없는 파일이에요', '한 줄이 너무 길거나 특수한 빈칸이 있어요.');
+    } else {
+      setStart(from);
+      setSelection(null);
+      setOriginal(code);
+    }
+  };
+
+  const hold = (line: number, pageX: number) => {
+    const body = bodyOf(source[line]);
+    const x = pageX + view.current.left - codeLeft;
+    const onCode = pageX >= numberWidth && x < widthOf(body);
+    // 가장 가까운 글자 사이가 아니라 누른 글자 자체를 찾는다
+    const near = colAt(body, x);
+    const col = widthOf(body.slice(0, near)) > x ? near - 1 : near;
+    setSelection(selectAt(source, line, onCode ? Math.max(col, 0) : null));
+  };
+
+  const move = (end: 'from' | 'to', at: Cursor) =>
+    setSelection((now) => now && extend(source, now, end, at));
+
+  const copy = () => {
+    if (selection) Clipboard.setStringAsync(selectedText(source, selection)).catch(() => {});
+    setSelection(null);
+  };
+
+  const paste = async () => {
+    const copied = await Clipboard.getStringAsync().catch(() => '');
+    if (selection && copied) edit({ from: selection.from, to: selection.to, paste: copied });
+  };
+
+  const markedOn = (line: number) =>
+    selection && !selection.whole ? markOf(source, selection, line) : undefined;
 
   return (
     <View style={[styles.screen, { paddingTop: Math.max(insets.top - 6, 8) }]}>
-      <WorkHeader title={fileName(file.path)} subtitle={folderName(file.path)} onBack={onBack} />
-      {lines ? (
-        <Animated.ScrollView
-          horizontal
-          style={styles.scroll}
-          directionalLockEnabled
-          showsHorizontalScrollIndicator={false}
-          scrollEventThrottle={16}
-          onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
-            useNativeDriver: true,
-          })}
-        >
-          <FlatList
-            style={{ width: contentWidth }}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-            data={lines}
-            keyExtractor={(_, index) => String(index)}
-            getItemLayout={(_, index) => ({ length: LINE, offset: LINE * index, index })}
-            initialNumToRender={40}
-            showsVerticalScrollIndicator={false}
-            renderItem={({ item, index }) => (
-              <Line number={index + 1} tokens={item} numberWidth={numberWidth} pin={pin} />
-            )}
-          />
-        </Animated.ScrollView>
-      ) : message ? (
-        <Text style={styles.message}>{message}</Text>
+      {editing && base !== null ? (
+        <CodeEditor
+          path={file.path}
+          title={fileName(file.path)}
+          text={original}
+          firstLine={firstLine}
+          start={start}
+          onChange={(text) => onSave(base, text)}
+          onCancel={(changed) => (changed ? cancel() : setOriginal(null))}
+          onDone={(text, line) => {
+            view.current = { top: line * LINE, left: 0, height: 0 };
+            onSave(base, text);
+            setOriginal(null);
+          }}
+        />
       ) : (
-        <ActivityIndicator style={styles.loading} color={colors.sub} />
+        <>
+          <WorkHeader
+            title={fileName(file.path)}
+            subtitle={folderName(file.path)}
+            onBack={onBack}
+          >
+            {lines && <EditButton onPress={() => edit()} />}
+            {changes > 0 && <HeaderButton label={`변경 ${changes}`} onPress={onChanges} />}
+          </WorkHeader>
+          {lines ? (
+            <CodeList
+              data={lines}
+              longest={longest}
+              numberWidth={numberWidth}
+              firstLine={firstLine}
+              paddingBottom={insets.bottom + 24}
+              extraData={selection}
+              locked={dragging}
+              onTop={(y) => {
+                view.current.top = Math.max(y, 0);
+              }}
+              onLeft={(x) => {
+                view.current.left = Math.max(x, 0);
+              }}
+              onHeight={(height) => {
+                view.current.height = height;
+              }}
+              header={
+                selection ? (
+                  <SelectionLayer
+                    lines={source}
+                    selection={selection}
+                    codeLeft={codeLeft}
+                    view={() => {
+                      const { top, left, height } = view.current;
+                      return { top, left, width, height: height - insets.bottom };
+                    }}
+                    onMove={move}
+                    onDragging={setDragging}
+                    onCopy={copy}
+                    onPaste={paste}
+                    onEdit={() => edit({ from: selection.from, to: selection.to })}
+                  />
+                ) : undefined
+              }
+              renderItem={(tokens, index, pin) => (
+                <Pressable
+                  accessibilityLabel={`${index + 1}번째 줄 ${source[index]}`}
+                  onPress={() => setSelection(null)}
+                  onLongPress={(event) => hold(index, event.nativeEvent.pageX)}
+                >
+                  <CodeLine
+                    label={String(index + 1)}
+                    tokens={tokens}
+                    numberWidth={numberWidth}
+                    pin={pin}
+                    background={
+                      selection?.whole && index >= selection.from.line && index <= selection.to.line
+                        ? colors.activeLine
+                        : undefined
+                    }
+                    marked={markedOn(index)}
+                  />
+                </Pressable>
+              )}
+            />
+          ) : message ? (
+            <Text style={styles.message}>{message}</Text>
+          ) : (
+            <ActivityIndicator style={styles.loading} color={colors.sub} />
+          )}
+        </>
       )}
     </View>
   );
@@ -152,32 +266,6 @@ export function CodeScreen({ token, project, file, onBack, onExpired }: Props) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
-  scroll: { flex: 1, marginTop: 16 },
-  line: { height: LINE, borderBottomWidth: 1, borderBottomColor: colors.codeLine },
-  code: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    fontFamily: codeFont,
-    fontSize: 14,
-    lineHeight: LINE,
-    color: colors.text,
-  },
-  number: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
-    paddingRight: 7,
-    backgroundColor: colors.lineNumberField,
-  },
-  numberText: {
-    fontFamily: codeFont,
-    fontSize: 11,
-    lineHeight: LINE,
-    textAlign: 'right',
-    color: colors.lineNumber,
-  },
   message: {
     marginTop: 60,
     fontSize: 16,

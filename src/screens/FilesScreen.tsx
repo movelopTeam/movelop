@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  BackHandler,
+  Alert,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -10,36 +10,63 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FileRow } from '../components/FileRow';
-import { SearchIcon } from '../components/Icons';
+import { HeaderButton } from '../components/HeaderButton';
+import { NewFileIcon, SearchIcon } from '../components/Icons';
+import { NameSheet } from '../components/NameSheet';
 import { Text } from '../components/Text';
 import { WorkHeader } from '../components/WorkHeader';
-import { type FileNode, type RepoFile, visibleFiles } from '../files';
-import { fetchFiles, GitHubError } from '../github';
+import type { Draft } from '../drafts';
+import {
+  type FileNode,
+  folderName,
+  newPathProblem,
+  type RepoFile,
+  visibleFiles,
+  withAdded,
+} from '../files';
+import { fetchFiles, type FileList, GitHubError } from '../github';
 import type { Project } from '../projects';
 import { colors, gutter, inputFont } from '../theme';
+import { useBack } from './useBack';
 
 type Props = {
   token: string;
   project: Project;
-  onOpen: (file: RepoFile) => void;
+  drafts: Draft[];
+  version: number; // 커밋하면 커져서 목록을 다시 불러온다
+  onOpen: (file: RepoFile, commit: string) => void;
+  onCreate: (path: string, commit: string) => void;
+  onChanges: () => void;
   onBack: () => void;
   onExpired: () => void;
 };
 
-export function FilesScreen({ token, project, onOpen, onBack, onExpired }: Props) {
+export function FilesScreen({
+  token,
+  project,
+  drafts,
+  version,
+  onOpen,
+  onCreate,
+  onChanges,
+  onBack,
+  onExpired,
+}: Props) {
   const insets = useSafeAreaInsets();
-  const [files, setFiles] = useState<RepoFile[] | null>(null);
+  const [list, setList] = useState<FileList | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [creating, setCreating] = useState(false);
+  const recent = useRef(''); // 마지막으로 펼친 폴더. 새 파일의 위치로 먼저 적어 둔다
   const active = useRef(true);
 
   const load = useCallback(async () => {
     try {
       const next = await fetchFiles(token, project);
       if (!active.current) return;
-      setFiles(next);
+      setList(next);
       setFailed(false);
     } catch (error) {
       if (!active.current) return;
@@ -54,15 +81,9 @@ export function FilesScreen({ token, project, onOpen, onBack, onExpired }: Props
     return () => {
       active.current = false;
     };
-  }, [load]);
+  }, [load, version]);
 
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
-      return true;
-    });
-    return () => back.remove();
-  }, [onBack]);
+  useBack(onBack);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -73,24 +94,62 @@ export function FilesScreen({ token, project, onOpen, onBack, onExpired }: Props
   const press = useCallback(
     (file: FileNode) => {
       if (!file.folder) {
-        onOpen(file);
+        if (list) onOpen(file, list.commit);
         return;
       }
+      recent.current = open.has(file.path) ? folderName(file.path) : file.path;
       setOpen((current) => {
         const next = new Set(current);
         if (!next.delete(file.path)) next.add(file.path);
         return next;
       });
     },
-    [onOpen],
+    [list, open, onOpen],
   );
 
   const searching = query.trim() !== '';
+  const files = useMemo(() => {
+    const added = drafts.filter((draft) => !draft.sha).map((draft) => draft.path);
+    return list && withAdded(list.files, added);
+  }, [list, drafts]);
   const rows = useMemo(() => visibleFiles(files ?? [], open, query), [files, open, query]);
+  const changed = useMemo(() => {
+    const paths = new Map<string, 'changed' | 'added'>();
+    for (const draft of drafts) {
+      for (let path = draft.path; path; path = folderName(path)) {
+        paths.set(path, draft.sha ? 'changed' : 'added');
+      }
+    }
+    return paths;
+  }, [drafts]);
+
+  const create = async (path: string) => {
+    if (!list || !files) return;
+    const problem = newPathProblem(files, path);
+    if (problem) {
+      Alert.alert(...problem);
+      return;
+    }
+    setCreating(false);
+    setQuery('');
+    setOpen((current) => {
+      const next = new Set(current);
+      for (let at = folderName(path); at; at = folderName(at)) next.add(at);
+      return next;
+    });
+    onCreate(path, list.commit);
+  };
 
   return (
     <View style={[styles.screen, { paddingTop: Math.max(insets.top - 6, 8) }]}>
-      <WorkHeader title={project.name} subtitle={project.branch} onBack={onBack} />
+      <WorkHeader title={project.name} subtitle={project.branch} onBack={onBack}>
+        {!!list?.commit && (
+          <HeaderButton label="새 파일" onPress={() => setCreating(true)}>
+            <NewFileIcon />
+          </HeaderButton>
+        )}
+        {drafts.length > 0 && <HeaderButton label={`변경 ${drafts.length}`} onPress={onChanges} />}
+      </WorkHeader>
       <View style={styles.search}>
         <SearchIcon />
         <TextInput
@@ -127,9 +186,26 @@ export function FilesScreen({ token, project, onOpen, onBack, onExpired }: Props
           )
         }
         renderItem={({ item }) => (
-          <FileRow file={item} open={searching || open.has(item.path)} onPress={press} />
+          <FileRow
+            file={item}
+            open={searching || open.has(item.path)}
+            mark={changed.get(item.path)}
+            onPress={press}
+          />
         )}
       />
+      {creating && (
+        <NameSheet
+          title="새 파일"
+          label="파일 이름"
+          placeholder="app.ts"
+          submitLabel="만들기"
+          initialName={recent.current && `${recent.current}/`}
+          maxLength={500}
+          onSubmit={create}
+          onClose={() => setCreating(false)}
+        />
+      )}
     </View>
   );
 }

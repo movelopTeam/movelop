@@ -1,0 +1,168 @@
+import { type ComponentType, useRef, useState } from 'react';
+import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { bodyOf, type Cursor } from '../editor';
+import type { Selection } from '../selection';
+import { colors } from '../theme';
+import { colAt, LINE, widthOf } from './CodeList';
+import { CopyIcon, CutIcon, EditIcon, PasteIcon } from './Icons';
+
+const GRAB = 44; // 손잡이를 잡을 수 있는 폭
+const MENU = { width: 142, height: 48 };
+
+export type Visible = { top: number; left: number; width: number; height: number };
+
+type Props = {
+  lines: string[];
+  selection: Pick<Selection, 'from' | 'to'>;
+  codeLeft: number; // 코드 글자가 시작하는 위치
+  view: () => Visible; // 지금 보이는 범위
+  onMove: (end: 'from' | 'to', at: Cursor) => void;
+  onDragging: (dragging: boolean) => void;
+  onCopy: () => void;
+  onPaste: () => void;
+  // 보기에서는 수정, 고치는 중에는 잘라내기가 메뉴에 나온다
+  onEdit?: () => void;
+  onCut?: () => void;
+};
+
+// 고른 범위의 양 끝 손잡이와 메뉴. 코드 목록 안에서 같이 스크롤된다
+export function SelectionLayer({
+  lines,
+  selection: { from, to },
+  codeLeft,
+  view,
+  onMove,
+  onDragging,
+  onCopy,
+  onPaste,
+  onEdit,
+  onCut,
+}: Props) {
+  const [dragging, setDragging] = useState(false);
+  const xOf = ({ line, col }: Cursor) => codeLeft + widthOf(bodyOf(lines[line]).slice(0, col));
+
+  const move = (end: 'from' | 'to', x: number, y: number) => {
+    const line = Math.min(Math.max(Math.floor(y / LINE), 0), lines.length - 1);
+    onMove(end, { line, col: colAt(bodyOf(lines[line]), x - codeLeft) });
+  };
+  const drag = (value: boolean) => {
+    setDragging(value);
+    onDragging(value);
+  };
+
+  return (
+    <>
+      <Handle end="from" x={xOf(from)} y={from.line * LINE} onMove={move} onDragging={drag} />
+      <Handle end="to" x={xOf(to)} y={to.line * LINE} onMove={move} onDragging={drag} />
+      {!dragging && (
+        <View style={[styles.menu, menuPlace(xOf(to), from.line, to.line, view())]}>
+          <MenuButton label="복사" Icon={CopyIcon} onPress={onCopy} />
+          <MenuButton label="붙여넣기" Icon={PasteIcon} onPress={onPaste} />
+          {onEdit && <MenuButton label="수정" Icon={EditIcon} onPress={onEdit} />}
+          {onCut && <MenuButton label="잘라내기" Icon={CutIcon} onPress={onCut} />}
+        </View>
+      )}
+    </>
+  );
+}
+
+// 고른 곳 바로 아래에 둔다. 자리가 없으면 위로, 위에도 없으면 화면 가운데로 옮긴다
+function menuPlace(x: number, first: number, last: number, view: Visible) {
+  const clamp = (value: number, min: number, max: number) => Math.max(Math.min(value, max), min);
+  const below = (last + 1) * LINE + 16 - view.top;
+  const above = first * LINE - 16 - MENU.height - view.top;
+  const fits = (y: number) => y >= 8 && y + MENU.height <= view.height - 8;
+  const y = fits(below) ? below : fits(above) ? above : (view.height - MENU.height) / 2;
+  const left = clamp(x - view.left - MENU.width / 2, 16, view.width - 16 - MENU.width);
+  return { left: left + view.left, top: y + view.top };
+}
+
+type HandleProps = {
+  end: 'from' | 'to';
+  x: number;
+  y: number;
+  onMove: (end: 'from' | 'to', x: number, y: number) => void;
+  onDragging: (dragging: boolean) => void;
+};
+
+function Handle(props: HandleProps) {
+  const latest = useRef(props);
+  latest.current = props;
+  const grabbed = useRef({ x: 0, y: 0 });
+  const [responder] = useState(() =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        const { x, y, onDragging } = latest.current;
+        grabbed.current = { x, y: y + LINE / 2 };
+        onDragging(true);
+      },
+      onPanResponderMove: (_, { dx, dy }) => {
+        const { end, onMove } = latest.current;
+        onMove(end, grabbed.current.x + dx, grabbed.current.y + dy);
+      },
+      onPanResponderRelease: () => latest.current.onDragging(false),
+      onPanResponderTerminate: () => latest.current.onDragging(false),
+    }),
+  );
+  const { end, x, y } = props;
+
+  return (
+    <View
+      {...responder.panHandlers}
+      accessibilityLabel={end === 'from' ? '선택 시작' : '선택 끝'}
+      style={[styles.handle, { left: x - GRAB / 2, top: y - 14 }]}
+    >
+      <View style={styles.bar} />
+      <View style={[styles.knob, end === 'from' ? styles.knobTop : styles.knobBottom]} />
+    </View>
+  );
+}
+
+type MenuButtonProps = { label: string; Icon: ComponentType<{ color?: string }>; onPress: () => void };
+
+const MenuButton = ({ label, Icon, onPress }: MenuButtonProps) => (
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    style={styles.menuButton}
+    onPress={onPress}
+  >
+    <Icon />
+  </Pressable>
+);
+
+const styles = StyleSheet.create({
+  handle: { position: 'absolute', width: GRAB, height: LINE + 28 },
+  bar: {
+    position: 'absolute',
+    top: 14,
+    left: GRAB / 2 - 1,
+    width: 2,
+    height: LINE,
+    backgroundColor: colors.navy,
+  },
+  knob: {
+    position: 'absolute',
+    left: GRAB / 2 - 5,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.navy,
+  },
+  knobTop: { top: 5 },
+  knobBottom: { bottom: 5 },
+  menu: {
+    position: 'absolute',
+    ...MENU,
+    padding: 4,
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: '#FFFFFF',
+    boxShadow: '0px 8px 28px rgba(10, 20, 60, 0.14)',
+  },
+  menuButton: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center' },
+});
