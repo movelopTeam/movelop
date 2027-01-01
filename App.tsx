@@ -14,7 +14,6 @@ import { SplashScreen } from './src/screens/SplashScreen';
 import { StartScreen } from './src/screens/StartScreen';
 import { WorkScreen } from './src/screens/WorkScreen';
 import { clearToken, loadToken, saveToken } from './src/session';
-
 type Screen = 'splash' | 'start' | 'login' | 'main';
 
 export default function App() {
