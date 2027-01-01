@@ -4,8 +4,10 @@ import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { clearAI, clearSession } from './src/ai/settings';
 import { clearMedia } from './src/media';
 import { clearCache, type Project } from './src/projects';
+import { AiSettingsScreen } from './src/screens/AiSettingsScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MainScreen } from './src/screens/MainScreen';
 import { SplashScreen } from './src/screens/SplashScreen';
@@ -19,6 +21,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('splash');
   const [token, setToken] = useState('');
   const [project, setProject] = useState<Project | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
   const [fontsLoaded, fontsFailed] = useFonts({
     'Pretendard-Regular': require('./assets/fonts/Pretendard-Regular.otf'),
     'Pretendard-Medium': require('./assets/fonts/Pretendard-Medium.otf'),
@@ -39,19 +42,28 @@ export default function App() {
     setScreen('main');
   }, []);
 
-  const logout = useCallback(() => {
+  const leave = useCallback(() => {
     clearToken().catch(() => {});
     clearCache();
     clearMedia();
     setToken('');
     setProject(null);
+    setAiOpen(false);
     setScreen('start');
   }, []);
 
+  const logout = useCallback(() => {
+    clearAI();
+    leave();
+  }, [leave]);
+
   const expire = useCallback(() => {
     Alert.alert('다시 로그인해 주세요', 'GitHub 연결이 끊어졌어요.');
-    logout();
-  }, [logout]);
+    clearSession();
+    leave();
+  }, [leave]);
+
+  const openAi = useCallback(() => setAiOpen(true), []);
 
   const closeProject = useCallback(() => setProject(null), []);
 
@@ -65,7 +77,13 @@ export default function App() {
         {visible === 'start' && <StartScreen onStart={() => setScreen('login')} />}
         {visible === 'login' && <LoginScreen onLogin={login} onCancel={showStart} />}
         {visible === 'main' && (
-          <MainScreen token={token} onOpen={setProject} onLogout={logout} />
+          <MainScreen
+            token={token}
+            onOpen={setProject}
+            onAiSettings={openAi}
+            onLogout={logout}
+            onExpired={expire}
+          />
         )}
         {/* 돌아왔을 때 스크롤이 그대로 있도록 앞 화면 위에 겹친다 */}
         {project && (
@@ -74,9 +92,15 @@ export default function App() {
               key={project.id}
               token={token}
               project={project}
+              onAiSettings={openAi}
               onBack={closeProject}
               onExpired={expire}
             />
+          </View>
+        )}
+        {aiOpen && (
+          <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+            <AiSettingsScreen onBack={() => setAiOpen(false)} />
           </View>
         )}
       </KeyboardProvider>

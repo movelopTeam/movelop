@@ -144,6 +144,9 @@ export const CodeLine = memo(function CodeLine({
   );
 });
 
+// 한 줄 아래에 끼워 넣는 칸. 가로로 밀어도 제자리에 있다
+export type Panel = { after: number; height: number; element: ReactElement };
+
 type Props<T> = {
   data: T[];
   longest: number;
@@ -159,6 +162,7 @@ type Props<T> = {
   onTop?: (y: number) => void;
   onLeft?: (x: number) => void;
   onHeight?: (height: number) => void;
+  panel?: Panel;
   locked?: boolean; // 손잡이를 끄는 동안 스크롤을 멈춘다
 };
 
@@ -177,6 +181,7 @@ export function CodeList<T>({
   onTop,
   onLeft,
   onHeight,
+  panel,
   locked = false,
 }: Props<T>) {
   const { width } = useWindowDimensions();
@@ -215,10 +220,16 @@ export function CodeList<T>({
           contentContainerStyle={{ paddingBottom }}
           scrollEnabled={!locked}
           data={data}
-          extraData={extraData}
+          extraData={[extraData, panel]}
           keyExtractor={(_, index) => String(index)}
           getItemLayout={
-            uniform ? (_, index) => ({ length: LINE, offset: LINE * index, index }) : undefined
+            uniform
+              ? (_, index) => ({
+                  length: LINE + (index === panel?.after ? panel.height : 0),
+                  offset: LINE * index + (panel && index > panel.after ? panel.height : 0),
+                  index,
+                })
+              : undefined
           }
           initialScrollIndex={firstLine ? Math.min(firstLine, data.length - 1) : undefined}
           initialNumToRender={40}
@@ -236,7 +247,20 @@ export function CodeList<T>({
           scrollEventThrottle={16}
           onScroll={(event) => onTop?.(event.nativeEvent.contentOffset.y)}
           onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}
-          renderItem={({ item, index }) => renderItem(item, index, pin)}
+          renderItem={({ item, index }) =>
+            index === panel?.after ? (
+              <>
+                {renderItem(item, index, pin)}
+                <Animated.View
+                  style={{ width, height: panel.height, transform: [{ translateX: pin }] }}
+                >
+                  {panel.element}
+                </Animated.View>
+              </>
+            ) : (
+              renderItem(item, index, pin)
+            )
+          }
         />
       </Animated.ScrollView>
     </>

@@ -1,7 +1,8 @@
 import type { ComponentType } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { codeFont, keyboardColors } from '../theme';
+import { codeFont, colors, keyboardColors } from '../theme';
 import {
+  AiIcon,
   IndentIcon,
   KeyboardHideIcon,
   LeftIcon,
@@ -12,7 +13,16 @@ import {
   UndoIcon,
 } from './Icons';
 
-export type Tool = 'undo' | 'redo' | 'outdent' | 'indent' | 'left' | 'right' | 'paste' | 'hide';
+export type Tool =
+  | 'undo'
+  | 'redo'
+  | 'outdent'
+  | 'indent'
+  | 'left'
+  | 'right'
+  | 'paste'
+  | 'ai'
+  | 'hide';
 
 const tools: { tool: Tool; label: string; Icon: ComponentType<{ color?: string }> }[] = [
   { tool: 'undo', label: '실행 취소', Icon: UndoIcon },
@@ -22,6 +32,7 @@ const tools: { tool: Tool; label: string; Icon: ComponentType<{ color?: string }
   { tool: 'left', label: '왼쪽으로', Icon: LeftIcon },
   { tool: 'right', label: '오른쪽으로', Icon: RightIcon },
   { tool: 'paste', label: '붙여넣기', Icon: PasteIcon },
+  { tool: 'ai', label: 'AI에게 요청', Icon: AiIcon },
   { tool: 'hide', label: '키보드 닫기', Icon: KeyboardHideIcon },
 ];
 
@@ -31,7 +42,8 @@ type Props = { onTool: (tool: Tool) => void; onSymbol: (symbol: string) => void 
 
 // 키보드 바로 위에 붙는 코드 입력 줄
 export function CodeKeys({ onTool, onSymbol }: Props) {
-  const color = keyboardColors[useColorScheme() === 'dark' ? 'dark' : 'light'];
+  const dark = useColorScheme() === 'dark';
+  const color = keyboardColors[dark ? 'dark' : 'light'];
 
   return (
     <View style={[styles.keys, { backgroundColor: color.field, borderColor: color.line }]}>
@@ -45,7 +57,7 @@ export function CodeKeys({ onTool, onSymbol }: Props) {
             style={styles.tool}
             onPress={() => onTool(tool)}
           >
-            <Icon color={color.text} />
+            <Icon color={tool === 'ai' && !dark ? colors.navy : color.text} />
           </Pressable>
         ))}
       </View>

@@ -3,12 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  type FlatList,
   Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { blockSecret, useAiEdit } from '../ai/useAiEdit';
+import { AiRequest, AiResult, AiSheet, REQUEST_HEIGHT, RESULT_HEIGHT } from '../components/AiPanels';
 import { CodeEditor, type EditStart } from '../components/CodeEditor';
 import {
   CodeLine,
@@ -29,7 +33,7 @@ import { type Draft, isEditable } from '../drafts';
 import { bodyOf, type Cursor } from '../editor';
 import { fileName, folderName, type RepoFile } from '../files';
 import { fetchCode, GitHubError } from '../github';
-import { highlight, TAB } from '../highlight';
+import { highlight, TAB, type Token } from '../highlight';
 import type { Project } from '../projects';
 import { extend, selectAt, selectedText, type Selection } from '../selection';
 import { colors } from '../theme';
@@ -39,6 +43,9 @@ const MAX_SIZE = 1_000_000;
 const MAX_EDIT_SIZE = 500_000;
 const SYMLINK = '120000';
 
+// 코드 한 줄. AI가 고친 결과를 볼 때는 더한 줄과 지운 줄도 들어간다
+type Row = { label: string; tokens: Token[]; kind?: 'add' | 'remove' };
+
 type Props = {
   token: string;
   project: Project;
@@ -47,6 +54,7 @@ type Props = {
   changes: number;
   created?: boolean; // 방금 만든 파일이라 바로 고치기 시작한다
   onSave: (base: string, text: string) => void;
+  onAiSettings: () => void;
   onChanges: () => void;
   onBack: () => void;
   onExpired: () => void;
@@ -60,6 +68,7 @@ export function CodeScreen({
   changes,
   created = false,
   onSave,
+  onAiSettings,
   onChanges,
   onBack,
   onExpired,
@@ -72,9 +81,11 @@ export function CodeScreen({
     created ? { from: { line: 0, col: 0 }, to: { line: 0, col: 0 } } : undefined,
   );
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [waiting, setWaiting] = useState<Selection | null>(null); // 수정을 마치면 AI에 맡길 곳
   const [dragging, setDragging] = useState(false);
   const { width } = useWindowDimensions();
   const view = useRef({ top: 0, left: 0, height: 0 });
+  const list = useRef<FlatList<Row>>(null);
 
   const base = draft?.base ?? fetched;
   const code = draft?.text ?? fetched;
@@ -114,7 +125,6 @@ export function CodeScreen({
     ]);
   };
 
-  useBack(original !== null ? cancel : selection ? () => setSelection(null) : onBack);
 
   const editing = original !== null;
   const lines = useMemo(() => {
@@ -122,14 +132,94 @@ export function CodeScreen({
     const all = highlight(file.path, code);
     return all.length > 1 && all[all.length - 1].length === 0 ? all.slice(0, -1) : all;
   }, [file.path, code, editing]);
-  const longest = useMemo(() => longestOf(lines ?? []), [lines]);
   const numberWidth = numberWidthOf(lines?.length ?? 0);
   const firstLine = Math.round(view.current.top / LINE);
   const codeLeft = numberWidth + 7;
   const source = useMemo(() => (code ?? '').split('\n'), [code]);
 
-  const edit = (from?: EditStart) => {
-    if (code === null || base === null) return;
+  const ai = useAiEdit({
+    token,
+    path: file.path,
+    code,
+    lines: source,
+    onSettings: onAiSettings,
+    onExpired,
+  });
+  const { asking, suggestion } = ai;
+  const asked = asking?.selection;
+
+  // 고친 내용이 저장되면 열려 있던 요청이 닫혀서, 저장된 다음에 연다
+  useEffect(() => {
+    if (editing || !waiting) return;
+    setWaiting(null);
+    ai.open(waiting);
+  }, [editing, waiting]);
+  const reviewing = asking !== null || suggestion !== null;
+
+  const rows = useMemo(() => {
+    const plain: Row[] = (lines ?? []).map((tokens, index) => ({
+      label: String(index + 1),
+      tokens,
+    }));
+    if (!suggestion) return plain;
+    const { at, text, lines: changed } = suggestion;
+    const after = highlight(file.path, text);
+    const shown = changed.map(({ kind, old, new: next }): Row => {
+      if (kind === 'same') return plain[at + old];
+      return kind === 'remove'
+        ? { ...plain[at + old], label: '−', kind }
+        : { label: '+', tokens: after[at + next], kind };
+    });
+    const removed = changed.filter(({ kind }) => kind !== 'add').length;
+    return [...plain.slice(0, at), ...shown, ...plain.slice(at + removed)];
+  }, [lines, suggestion, file.path]);
+  const longest = useMemo(() => longestOf(rows.map((row) => row.tokens)), [rows]);
+
+  const panel = asked
+    ? {
+        after: asked.to.line,
+        height: REQUEST_HEIGHT,
+        element: (
+          <AiRequest
+            initial={asking.request}
+            busy={ai.busy}
+            onChange={ai.type}
+            onSend={ai.send}
+            onStop={ai.stop}
+          />
+        ),
+      }
+    : suggestion
+      ? {
+          after: suggestion.at + suggestion.lines.length - 1,
+          height: RESULT_HEIGHT,
+          element: (
+            <AiResult
+              summary={suggestion.summary}
+              onCancel={ai.close}
+              onApply={() => {
+                if (base !== null) onSave(base, suggestion.text);
+              }}
+            />
+          ),
+        }
+      : undefined;
+
+  // 입력칸이나 결과가 키보드나 화면 끝에 가리면 보이는 데까지만 밀어 올린다
+  const bottom = panel && (panel.after + 1) * LINE + panel.height;
+  const reveal = () => {
+    const { top, height } = view.current;
+    if (height && bottom && bottom + 8 > top + height) {
+      list.current?.scrollToOffset({ offset: bottom + 8 - height, animated: false });
+    }
+  };
+  useEffect(reveal, [bottom]);
+
+  const leave = reviewing ? ai.close : onBack;
+  useBack(original !== null ? cancel : selection ? () => setSelection(null) : leave);
+
+  const canEdit = () => {
+    if (code === null || base === null) return false;
     if (file.size > MAX_EDIT_SIZE) {
       Alert.alert('고칠 수 없는 파일이에요', '파일이 너무 커요.');
     } else if (file.mode === SYMLINK || (!draft && !isEditable(base, file.size))) {
@@ -137,10 +227,23 @@ export function CodeScreen({
     } else if (longest * 8.5 > MAX_WIDTH - 200 || code.includes(TAB)) {
       Alert.alert('고칠 수 없는 파일이에요', '한 줄이 너무 길거나 특수한 빈칸이 있어요.');
     } else {
-      setStart(from);
-      setSelection(null);
-      setOriginal(code);
+      return true;
     }
+    return false;
+  };
+
+  const edit = (from?: EditStart) => {
+    if (!canEdit()) return;
+    ai.close();
+    setStart(from);
+    setSelection(null);
+    setOriginal(code);
+  };
+
+  const askAi = () => {
+    if (!selection || !canEdit()) return;
+    setSelection(null);
+    ai.open(selection);
   };
 
   const hold = (line: number, pageX: number) => {
@@ -166,6 +269,11 @@ export function CodeScreen({
     if (selection && copied) edit({ from: selection.from, to: selection.to, paste: copied });
   };
 
+  // 줄 전체에 칠하는 곳. AI에 요청할 때는 글자 일부만 골랐어도 그 줄들을 고친다
+  const picked = asked ?? (selection?.whole ? selection : null);
+  const isPicked = (line: number) =>
+    picked !== null && line >= picked.from.line && line <= picked.to.line;
+
   const markedOn = (line: number) =>
     selection && !selection.whole ? markOf(source, selection, line) : undefined;
 
@@ -185,74 +293,97 @@ export function CodeScreen({
             onSave(base, text);
             setOriginal(null);
           }}
+          onAi={(text, line, picked) => {
+            if (blockSecret(file.path)) return;
+            view.current = { top: line * LINE, left: 0, height: 0 };
+            onSave(base, text);
+            setOriginal(null);
+            setWaiting(picked);
+          }}
         />
       ) : (
         <>
           <WorkHeader
             title={fileName(file.path)}
             subtitle={folderName(file.path)}
-            onBack={onBack}
+            onBack={leave}
           >
             {lines && <EditButton onPress={() => edit()} />}
             {changes > 0 && <HeaderButton label={`변경 ${changes}`} onPress={onChanges} />}
           </WorkHeader>
           {lines ? (
-            <CodeList
-              data={lines}
-              longest={longest}
-              numberWidth={numberWidth}
-              firstLine={firstLine}
-              paddingBottom={insets.bottom + 24}
-              extraData={selection}
-              locked={dragging}
-              onTop={(y) => {
-                view.current.top = Math.max(y, 0);
-              }}
-              onLeft={(x) => {
-                view.current.left = Math.max(x, 0);
-              }}
-              onHeight={(height) => {
-                view.current.height = height;
-              }}
-              header={
-                selection ? (
-                  <SelectionLayer
-                    lines={source}
-                    selection={selection}
-                    codeLeft={codeLeft}
-                    view={() => {
-                      const { top, left, height } = view.current;
-                      return { top, left, width, height: height - insets.bottom };
-                    }}
-                    onMove={move}
-                    onDragging={setDragging}
-                    onCopy={copy}
-                    onPaste={paste}
-                    onEdit={() => edit({ from: selection.from, to: selection.to })}
-                  />
-                ) : undefined
-              }
-              renderItem={(tokens, index, pin) => (
-                <Pressable
-                  accessibilityLabel={`${index + 1}번째 줄 ${source[index]}`}
-                  onPress={() => setSelection(null)}
-                  onLongPress={(event) => hold(index, event.nativeEvent.pageX)}
-                >
-                  <CodeLine
-                    label={String(index + 1)}
-                    tokens={tokens}
-                    numberWidth={numberWidth}
-                    pin={pin}
-                    background={
-                      selection?.whole && index >= selection.from.line && index <= selection.to.line
-                        ? colors.activeLine
-                        : undefined
+            <KeyboardAvoidingView
+              automaticOffset
+              behavior="padding"
+              enabled={asking !== null}
+              style={styles.list}
+            >
+              <CodeList
+                listRef={list}
+                data={rows}
+                panel={panel}
+                longest={longest}
+                numberWidth={numberWidth}
+                firstLine={firstLine}
+                paddingBottom={insets.bottom + 24}
+                extraData={[selection, asked]}
+                locked={dragging}
+                onTop={(y) => {
+                  view.current.top = Math.max(y, 0);
+                }}
+                onLeft={(x) => {
+                  view.current.left = Math.max(x, 0);
+                }}
+                onHeight={(height) => {
+                  view.current.height = height;
+                  reveal();
+                }}
+                header={
+                  selection ? (
+                    <SelectionLayer
+                      lines={source}
+                      selection={selection}
+                      codeLeft={codeLeft}
+                      view={() => {
+                        const { top, left, height } = view.current;
+                        return { top, left, width, height: height - insets.bottom };
+                      }}
+                      onMove={move}
+                      onDragging={setDragging}
+                      onCopy={copy}
+                      onPaste={paste}
+                      onEdit={() => edit({ from: selection.from, to: selection.to })}
+                      onAi={askAi}
+                    />
+                  ) : undefined
+                }
+                renderItem={(row, index, pin) => (
+                  <Pressable
+                    accessibilityLabel={`${row.kind ? KINDS[row.kind].name : `${row.label}번째 줄`} ${row.tokens.map(({ text }) => text).join('')}`}
+                    onPress={() => (asking ? ai.close() : setSelection(null))}
+                    onLongPress={
+                      reviewing ? undefined : (event) => hold(index, event.nativeEvent.pageX)
                     }
-                    marked={markedOn(index)}
-                  />
-                </Pressable>
-              )}
-            />
+                  >
+                    <CodeLine
+                      label={row.label}
+                      labelColor={row.kind && KINDS[row.kind].label}
+                      tokens={row.tokens}
+                      numberWidth={numberWidth}
+                      pin={pin}
+                      background={
+                        row.kind
+                          ? KINDS[row.kind].field
+                          : isPicked(index)
+                            ? colors.activeLine
+                            : undefined
+                      }
+                      marked={markedOn(index)}
+                    />
+                  </Pressable>
+                )}
+              />
+            </KeyboardAvoidingView>
           ) : message ? (
             <Text style={styles.message}>{message}</Text>
           ) : (
@@ -260,12 +391,26 @@ export function CodeScreen({
           )}
         </>
       )}
+      {ai.sheet && (
+        <AiSheet
+          kind={ai.sheet}
+          onAddKey={ai.addKey}
+          onAgree={ai.agree}
+          onClose={ai.closeSheet}
+        />
+      )}
     </View>
   );
 }
 
+const KINDS = {
+  add: { name: '더한 줄', label: colors.added, field: colors.addedField },
+  remove: { name: '지운 줄', label: colors.danger, field: colors.removedField },
+};
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
+  list: { flex: 1 },
   message: {
     marginTop: 60,
     fontSize: 16,

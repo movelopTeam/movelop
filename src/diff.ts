@@ -77,6 +77,19 @@ export function hunksOf(base: string, text: string): DiffLine[][] {
   return hunks;
 }
 
+// 빠지는 줄 없이 두 묶음을 나란히 비교한다
+export function compare(a: string[], b: string[]): DiffLine[] {
+  const lines: DiffLine[] = [];
+  let old = 0;
+  let next = 0;
+  for (const part of [...changesOf(a, b), { old: a.length, removed: 0, added: 0 }]) {
+    while (old < part.old) lines.push({ kind: 'same', old: old++, new: next++ });
+    for (let i = 0; i < part.removed; i++) lines.push({ kind: 'remove', old: old++, new: next });
+    for (let i = 0; i < part.added; i++) lines.push({ kind: 'add', old, new: next++ });
+  }
+  return lines;
+}
+
 // 같은 파일을 양쪽에서 고쳤을 때 합친다. 같은 곳을 다르게 고친 부분만 conflict로 남는다
 export function merge(base: string, mine: string, theirs: string): Region[] {
   return diff3Merge(mine.split('\n'), base.split('\n'), theirs.split('\n'), {

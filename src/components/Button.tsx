@@ -46,7 +46,15 @@ export function Button({ label, width, icon, disabled, onPress }: Props) {
   );
 }
 
-export function SecondaryButton({ label, width, disabled, onPress }: Omit<Props, 'icon'>) {
+type SecondaryProps = Omit<Props, 'icon'> & { color?: string };
+
+export function SecondaryButton({
+  label,
+  width,
+  color = colors.text,
+  disabled,
+  onPress,
+}: SecondaryProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -54,7 +62,7 @@ export function SecondaryButton({ label, width, disabled, onPress }: Omit<Props,
       onPress={onPress}
       style={[styles.button, styles.secondary, { width }, disabled && styles.disabled]}
     >
-      <Text style={[styles.label, styles.secondaryLabel]}>{label}</Text>
+      <Text style={[styles.label, { color }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -69,7 +77,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   secondary: { backgroundColor: colors.field },
-  secondaryLabel: { color: colors.text },
   disabled: { opacity: 0.4 },
   label: { fontSize: 16, fontWeight: '500', color: '#FFFFFF' },
 });

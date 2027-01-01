@@ -20,6 +20,7 @@ import { MediaScreen } from './MediaScreen';
 type Props = {
   token: string;
   project: Project;
+  onAiSettings: () => void;
   onBack: () => void;
   onExpired: () => void;
 };
@@ -28,7 +29,7 @@ type Props = {
 type Opened = { file: RepoFile; commit: string; created?: boolean; asCode?: boolean };
 
 // 한 프로젝트의 작업 화면 묶음. 새로 연 화면을 앞 화면 위에 겹쳐서 돌아왔을 때 스크롤이 그대로 있다
-export function WorkScreen({ token, project, onBack, onExpired }: Props) {
+export function WorkScreen({ token, project, onAiSettings, onBack, onExpired }: Props) {
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [version, setVersion] = useState(0);
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -210,6 +211,7 @@ export function WorkScreen({ token, project, onBack, onExpired }: Props) {
               changes={list.length}
               created={opened.created}
               onSave={save}
+              onAiSettings={onAiSettings}
               onChanges={showChanges}
               onBack={opened.asCode ? () => setOpened({ ...opened, asCode: false }) : close}
               onExpired={onExpired}

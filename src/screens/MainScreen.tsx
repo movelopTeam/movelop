@@ -41,10 +41,12 @@ import { colors, gutter, inputFont } from '../theme';
 type Props = {
   token: string;
   onOpen: (project: Project) => void;
+  onAiSettings: () => void;
   onLogout: () => void;
+  onExpired: () => void;
 };
 
-export function MainScreen({ token, onOpen, onLogout }: Props) {
+export function MainScreen({ token, onOpen, onAiSettings, onLogout, onExpired }: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -72,15 +74,14 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
     (error: unknown, title: string) => {
       const status = error instanceof GitHubError ? error.status : 0;
       if (status === 401) {
-        Alert.alert('다시 로그인해 주세요', 'GitHub 연결이 끊어졌어요.');
-        onLogout();
+        onExpired();
       } else if (status === 422) {
         Alert.alert(title, '이미 있는 이름이에요.');
       } else {
         Alert.alert(title, '잠시 후 다시 시도해 주세요.');
       }
     },
-    [onLogout],
+    [onExpired],
   );
 
   const load = useCallback(async () => {
@@ -259,7 +260,10 @@ export function MainScreen({ token, onOpen, onLogout }: Props) {
           offset={42}
           width={162}
           onClose={() => setProfileMenuY(null)}
-          items={[{ label: '로그아웃', onPress: onLogout }]}
+          items={[
+            { label: 'AI 설정', onPress: onAiSettings },
+            { label: '로그아웃', onPress: onLogout },
+          ]}
         />
       )}
       {creating && (

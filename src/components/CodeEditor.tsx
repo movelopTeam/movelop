@@ -35,7 +35,7 @@ import {
   withIndents,
 } from '../editor';
 import { highlight, TAB, type Token } from '../highlight';
-import { extend, selectAt, selectedText } from '../selection';
+import { extend, selectAt, selectedText, type Selection } from '../selection';
 import { codeFont, colors, gutter } from '../theme';
 import { CodeKeys, type Tool } from './CodeKeys';
 import {
@@ -149,12 +149,13 @@ type Props = {
   onChange: (text: string) => void;
   onCancel: (changed: boolean) => void;
   onDone: (text: string, firstLine: number) => void;
+  onAi: (text: string, firstLine: number, selection: Selection) => void;
   start?: EditStart;
 };
 
 // 커서 주변 줄들 위에 투명한 입력창을 겹쳐 놓고 고친다. 보이는 글자는 아래의 색 입힌 줄이다.
 // 안드로이드에서는 그러면 친 글자가 커서보다 늦게 보여서, 커서가 있는 줄은 입력창이 직접 그린다
-export function CodeEditor({ path, title, text, firstLine, onChange, onCancel, onDone, start }: Props) {
+export function CodeEditor({ path, title, text, firstLine, onChange, onCancel, onDone, onAi, start }: Props) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [state, setState] = useState(() => {
@@ -385,6 +386,17 @@ export function CodeEditor({ path, title, text, firstLine, onChange, onCancel, o
     input.current?.focus();
   }, []);
 
+  // 고른 곳이 없으면 커서가 있는 줄을 맡긴다
+  const askAi = () => {
+    const { lines, from, to } = current.current.doc;
+    // 파일 끝의 빈 줄은 코드 보기에 나오지 않는다
+    const last = lines.length - (lines.length > 1 && lines[lines.length - 1] === '' ? 2 : 1);
+    const end = to.line > last ? { line: last, col: bodyOf(lines[last]).length } : to;
+    const whole = same(from, to) || from.line > last;
+    const selection = whole ? selectAt(lines, end.line, null) : { from, to: end, whole: false };
+    onAi(lines.join(NEWLINE), Math.round(view.current.top / LINE), selection);
+  };
+
   const useTool = (tool: Tool) => {
     const now = current.current.doc;
     if (tool === 'undo') apply(...undo(now));
@@ -394,6 +406,7 @@ export function CodeEditor({ path, title, text, firstLine, onChange, onCancel, o
     else if (tool === 'left') apply(move(now, -1));
     else if (tool === 'right') apply(move(now, 1));
     else if (tool === 'paste') paste();
+    else if (tool === 'ai') askAi();
     else input.current?.blur();
   };
 
@@ -510,6 +523,7 @@ export function CodeEditor({ path, title, text, firstLine, onChange, onCancel, o
                 onCopy={copy}
                 onPaste={paste}
                 onCut={cut}
+                onAi={askAi}
               />
             )}
           </>

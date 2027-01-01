@@ -4,10 +4,11 @@ import { bodyOf, type Cursor } from '../editor';
 import type { Selection } from '../selection';
 import { colors } from '../theme';
 import { colAt, LINE, widthOf } from './CodeList';
-import { CopyIcon, CutIcon, EditIcon, PasteIcon } from './Icons';
+import { AiIcon, CopyIcon, CutIcon, EditIcon, PasteIcon } from './Icons';
 
 const GRAB = 44; // 손잡이를 잡을 수 있는 폭
-const MENU = { width: 142, height: 48 };
+const BUTTON = 44;
+const MENU_HEIGHT = 48;
 
 export type Visible = { top: number; left: number; width: number; height: number };
 
@@ -22,6 +23,7 @@ type Props = {
   onPaste: () => void;
   // 보기에서는 수정, 고치는 중에는 잘라내기가 메뉴에 나온다
   onEdit?: () => void;
+  onAi?: () => void;
   onCut?: () => void;
 };
 
@@ -36,9 +38,11 @@ export function SelectionLayer({
   onCopy,
   onPaste,
   onEdit,
+  onAi,
   onCut,
 }: Props) {
   const [dragging, setDragging] = useState(false);
+  const menuWidth = BUTTON * (2 + [onEdit, onAi, onCut].filter(Boolean).length) + 10;
   const xOf = ({ line, col }: Cursor) => codeLeft + widthOf(bodyOf(lines[line]).slice(0, col));
 
   const move = (end: 'from' | 'to', x: number, y: number) => {
@@ -55,11 +59,20 @@ export function SelectionLayer({
       <Handle end="from" x={xOf(from)} y={from.line * LINE} onMove={move} onDragging={drag} />
       <Handle end="to" x={xOf(to)} y={to.line * LINE} onMove={move} onDragging={drag} />
       {!dragging && (
-        <View style={[styles.menu, menuPlace(xOf(to), from.line, to.line, view())]}>
+        <View
+          style={[
+            styles.menu,
+            { width: menuWidth },
+            menuPlace(xOf(to), from.line, to.line, view(), menuWidth),
+          ]}
+        >
           <MenuButton label="복사" Icon={CopyIcon} onPress={onCopy} />
           <MenuButton label="붙여넣기" Icon={PasteIcon} onPress={onPaste} />
           {onEdit && <MenuButton label="수정" Icon={EditIcon} onPress={onEdit} />}
           {onCut && <MenuButton label="잘라내기" Icon={CutIcon} onPress={onCut} />}
+          {onAi && (
+            <MenuButton label="AI에게 요청" Icon={AiIcon} color={colors.navy} onPress={onAi} />
+          )}
         </View>
       )}
     </>
@@ -67,13 +80,13 @@ export function SelectionLayer({
 }
 
 // 고른 곳 바로 아래에 둔다. 자리가 없으면 위로, 위에도 없으면 화면 가운데로 옮긴다
-function menuPlace(x: number, first: number, last: number, view: Visible) {
+function menuPlace(x: number, first: number, last: number, view: Visible, width: number) {
   const clamp = (value: number, min: number, max: number) => Math.max(Math.min(value, max), min);
   const below = (last + 1) * LINE + 16 - view.top;
-  const above = first * LINE - 16 - MENU.height - view.top;
-  const fits = (y: number) => y >= 8 && y + MENU.height <= view.height - 8;
-  const y = fits(below) ? below : fits(above) ? above : (view.height - MENU.height) / 2;
-  const left = clamp(x - view.left - MENU.width / 2, 16, view.width - 16 - MENU.width);
+  const above = first * LINE - 16 - MENU_HEIGHT - view.top;
+  const fits = (y: number) => y >= 8 && y + MENU_HEIGHT <= view.height - 8;
+  const y = fits(below) ? below : fits(above) ? above : (view.height - MENU_HEIGHT) / 2;
+  const left = clamp(x - view.left - width / 2, 16, view.width - 16 - width);
   return { left: left + view.left, top: y + view.top };
 }
 
@@ -120,16 +133,21 @@ function Handle(props: HandleProps) {
   );
 }
 
-type MenuButtonProps = { label: string; Icon: ComponentType<{ color?: string }>; onPress: () => void };
+type MenuButtonProps = {
+  label: string;
+  Icon: ComponentType<{ color?: string }>;
+  color?: string;
+  onPress: () => void;
+};
 
-const MenuButton = ({ label, Icon, onPress }: MenuButtonProps) => (
+const MenuButton = ({ label, Icon, color, onPress }: MenuButtonProps) => (
   <Pressable
     accessibilityRole="button"
     accessibilityLabel={label}
     style={styles.menuButton}
     onPress={onPress}
   >
-    <Icon />
+    <Icon color={color} />
   </Pressable>
 );
 
@@ -155,7 +173,7 @@ const styles = StyleSheet.create({
   knobBottom: { bottom: 5 },
   menu: {
     position: 'absolute',
-    ...MENU,
+    height: MENU_HEIGHT,
     padding: 4,
     flexDirection: 'row',
     borderRadius: 12,

@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "movelop-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // 무료 AI를 쓸 수 있는 GitHub 사용자 번호
+  "vars": { "TESTERS": "199547390" },
+  // 코드와 요청 내용이 기록에 남지 않게 한다
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "QUOTA", "class_name": "Quota" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }]
+}

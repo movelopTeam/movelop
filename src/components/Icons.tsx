@@ -1,4 +1,4 @@
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { colors } from '../theme';
 
 export function PlusIcon() {
@@ -90,6 +90,18 @@ export const CopyIcon = lineIcon(
   'M9.5 7.5H14.5A2 2 0 0 1 16.5 9.5V14.5A2 2 0 0 1 14.5 16.5H9.5A2 2 0 0 1 7.5 14.5V9.5A2 2 0 0 1 9.5 7.5Z',
   'M12.5 4.8A1.8 1.8 0 0 0 11 3.5H5.3A1.8 1.8 0 0 0 3.5 5.3V11A1.8 1.8 0 0 0 4.8 12.5',
 );
+export const AiIcon = lineIcon(
+  'M9 3.5L10.5 7.5L14.5 9L10.5 10.5L9 14.5L7.5 10.5L3.5 9L7.5 7.5L9 3.5Z',
+  'M15 13V16.6M13.2 14.8H16.8',
+);
+export const SendIcon = lineIcon('M10 16V4M14.5 8.5L10 4L5.5 8.5');
+export const StopIcon = () => (
+  <Svg width={20} height={20} viewBox="0 0 20 20">
+    <Rect x={4.5} y={4.5} width={11} height={11} rx={2.5} fill="#FFFFFF" />
+  </Svg>
+);
+export const CloseIcon = lineIcon('M5 5L15 15M15 5L5 15');
+export const CheckIcon = lineIcon('M4 10.5L8.2 14.5L16 5.5');
 export const NewFileIcon = lineIcon('M10 4V16M4 10H16');
 export const CutIcon = lineIcon(
   'M7.7 14.5A2.2 2.2 0 1 1 3.3 14.5A2.2 2.2 0 1 1 7.7 14.5Z',
