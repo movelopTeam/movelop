@@ -1,19 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
-import {
-  Alert,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '../components/Button';
 import { pollToken, requestDeviceCode, type DeviceCode } from '../github';
-import { colors, font, gutter } from '../theme';
+import { Text } from '../components/Text';
+import { colors, gutter } from '../theme';
 
 type Props = {
   onLogin: (token: string) => void;
@@ -94,7 +87,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: gutter, backgroundColor: '#FFFFFF' },
   title: {
     marginLeft: 17,
-    fontFamily: font,
     fontSize: 40,
     lineHeight: 49,
     fontWeight: '700',
@@ -103,7 +95,6 @@ const styles = StyleSheet.create({
   guide: {
     marginTop: 14,
     marginLeft: 17,
-    fontFamily: font,
     fontSize: 16,
     lineHeight: 22,
     color: colors.sub,
@@ -117,7 +108,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.field,
   },
   codeText: {
-    fontFamily: font,
     fontSize: 34,
     lineHeight: 42,
     fontWeight: '600',
@@ -127,7 +117,6 @@ const styles = StyleSheet.create({
   space: { flex: 1 },
   cancel: { position: 'absolute', alignSelf: 'center' },
   cancelLabel: {
-    fontFamily: font,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '500',

@@ -5,13 +5,13 @@ import {
   Modal,
   Pressable,
   StyleSheet,
-  Text,
   TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, font, gutter } from '../theme';
+import { colors, gutter, inputFont } from '../theme';
+import { Text } from './Text';
 import { Button } from './Button';
 
 type Props = {
@@ -59,7 +59,7 @@ export function ProjectSheet({ title, submitLabel, initialName = '', onSubmit, o
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.label}>프로젝트 이름</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { fontFamily: inputFont(name || initialName || 'a') }]}
             value={name}
             onChangeText={setName}
             onSubmitEditing={submit}
@@ -99,7 +99,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   title: {
-    fontFamily: font,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '700',
@@ -109,7 +108,6 @@ const styles = StyleSheet.create({
   label: {
     marginTop: 22,
     marginBottom: 8,
-    fontFamily: font,
     fontSize: 14,
     lineHeight: 20,
     fontWeight: '500',
@@ -123,7 +121,6 @@ const styles = StyleSheet.create({
     outlineStyle: 'solid',
     outlineWidth: 0,
     borderRadius: 12,
-    fontFamily: font,
     fontSize: 17,
     color: colors.text,
   },
@@ -135,5 +132,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.field,
   },
-  cancelLabel: { fontFamily: font, fontSize: 16, fontWeight: '500', color: colors.text },
+  cancelLabel: { fontSize: 16, fontWeight: '500', color: colors.text },
 });

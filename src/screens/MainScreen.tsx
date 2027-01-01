@@ -8,7 +8,6 @@ import {
   RefreshControl,
   SectionList,
   StyleSheet,
-  Text,
   TextInput,
   useWindowDimensions,
   View,
@@ -37,16 +36,18 @@ import {
   type Project,
   type Sort,
 } from '../projects';
-import { colors, font, gutter } from '../theme';
+import { Text } from '../components/Text';
+import { colors, gutter, inputFont } from '../theme';
 
 const sortLabels: Record<Sort, string> = { recent: '최근 수정순', name: '이름순' };
 
 type Props = {
   token: string;
+  onOpen: (project: Project) => void;
   onLogout: () => void;
 };
 
-export function MainScreen({ token, onLogout }: Props) {
+export function MainScreen({ token, onOpen, onLogout }: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -195,7 +196,7 @@ export function MainScreen({ token, onLogout }: Props) {
             <View style={styles.search}>
               <SearchIcon />
               <TextInput
-                style={styles.searchInput}
+                style={[styles.searchInput, { fontFamily: inputFont(query) }]}
                 value={query}
                 onChangeText={setQuery}
                 placeholder="프로젝트 검색"
@@ -245,6 +246,7 @@ export function MainScreen({ token, onLogout }: Props) {
               <ProjectRow
                 project={item}
                 divider={index < section.data.length - 1}
+                onOpen={() => onOpen(item)}
                 onMore={(y) => setMenu({ project: item, y })}
               />
             )}
@@ -339,7 +341,6 @@ const styles = StyleSheet.create({
     height: 44,
     paddingVertical: 0,
     paddingRight: 12,
-    fontFamily: font,
     fontSize: 16,
     color: colors.text,
   },
@@ -353,11 +354,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.field,
   },
-  sortLabel: { fontFamily: font, fontSize: 15, fontWeight: '500', color: colors.text },
+  sortLabel: { fontSize: 15, fontWeight: '500', color: colors.text },
   list: { flex: 1, marginTop: 4 },
   section: {
     marginTop: 20,
-    fontFamily: font,
     fontSize: 14,
     lineHeight: 20,
     fontWeight: '500',
@@ -365,7 +365,6 @@ const styles = StyleSheet.create({
   },
   noResults: {
     marginTop: 44,
-    fontFamily: font,
     fontSize: 16,
     lineHeight: 22,
     textAlign: 'center',
@@ -374,11 +373,10 @@ const styles = StyleSheet.create({
   loading: { marginTop: 44 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   emptyTitle: {
-    fontFamily: font,
     fontSize: 20,
     lineHeight: 25,
     fontWeight: '700',
     color: colors.text,
   },
-  emptyText: { fontFamily: font, fontSize: 16, lineHeight: 22, color: colors.sub },
+  emptyText: { fontSize: 16, lineHeight: 22, color: colors.sub },
 });

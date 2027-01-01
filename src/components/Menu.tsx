@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { colors, font, gutter } from '../theme';
+import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { colors, gutter } from '../theme';
+import { Text } from './Text';
 import { CheckIcon } from './Icons';
 
 const ITEM_HEIGHT = 44;
@@ -84,5 +85,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  label: { fontFamily: font, fontSize: 15, fontWeight: '500', color: colors.text },
+  label: { fontSize: 15, fontWeight: '500', color: colors.text },
 });

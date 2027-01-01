@@ -5,6 +5,7 @@ export type Project = {
   id: string;
   name: string;
   fullName: string;
+  branch: string;
   updatedAt: number;
   canRename: boolean;
 };
@@ -13,7 +14,7 @@ export type Sort = 'recent' | 'name';
 
 export type Cache = { user: User; projects: Project[] };
 
-const CACHE = 'cache';
+const CACHE = 'cache-2'; // Project 모양이 바뀌면 숫자를 올린다
 const PINS = 'pins';
 const DAY = 24 * 60 * 60 * 1000;
 

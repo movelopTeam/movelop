@@ -1,4 +1,5 @@
 import { GITHUB_CLIENT_ID } from './config';
+import type { RepoFile } from './files';
 import type { Project } from './projects';
 
 const API = 'https://api.github.com';
@@ -26,6 +27,7 @@ type Repo = {
   pushed_at: string | null;
   created_at: string;
   archived: boolean;
+  default_branch: string;
   owner: { login: string };
   permissions?: { admin: boolean };
 };
@@ -103,11 +105,17 @@ export async function pollToken(code: DeviceCode, signal: AbortSignal): Promise<
   }
 }
 
-async function api(token: string, path: string, method = 'GET', body?: object) {
+type Options = { method?: string; body?: object; accept?: string };
+
+async function request(
+  token: string,
+  path: string,
+  { method = 'GET', body, accept = 'application/vnd.github+json' }: Options = {},
+) {
   const response = await fetch(API + path, {
     method,
     headers: {
-      Accept: 'application/vnd.github+json',
+      Accept: accept,
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       ...(body && { 'Content-Type': 'application/json' }),
@@ -115,14 +123,18 @@ async function api(token: string, path: string, method = 'GET', body?: object) {
     body: body && JSON.stringify(body),
   });
   if (!response.ok) throw new GitHubError(response.status);
-  return response.json();
+  return response;
 }
+
+const api = async (token: string, path: string, options?: Options) =>
+  (await request(token, path, options)).json();
 
 function toProject(repo: Repo, login: string): Project {
   return {
     id: String(repo.id),
     name: repo.owner.login === login ? repo.name : repo.full_name,
     fullName: repo.full_name,
+    branch: repo.default_branch,
     updatedAt: Date.parse(repo.pushed_at ?? repo.created_at),
     canRename: !!repo.permissions?.admin && !repo.archived,
   };
@@ -148,7 +160,10 @@ export async function fetchProjects(token: string, login: string): Promise<Proje
 }
 
 export async function createProject(token: string, login: string, name: string) {
-  const repo = await api(token, '/user/repos', 'POST', { name, private: true, auto_init: true });
+  const repo = await api(token, '/user/repos', {
+    method: 'POST',
+    body: { name, private: true, auto_init: true },
+  });
   return toProject(repo, login);
 }
 
@@ -158,6 +173,34 @@ export async function renameProject(
   project: Project,
   name: string,
 ) {
-  const repo = await api(token, `/repos/${project.fullName}`, 'PATCH', { name });
+  const repo = await api(token, `/repos/${project.fullName}`, {
+    method: 'PATCH',
+    body: { name },
+  });
   return toProject(repo, login);
+}
+
+type Tree = { tree: { path: string; type: string; sha: string; size?: number }[] };
+
+export async function fetchFiles(token: string, project: Project): Promise<RepoFile[]> {
+  const branch = encodeURIComponent(project.branch);
+  try {
+    const data: Tree = await api(
+      token,
+      `/repos/${project.fullName}/git/trees/${branch}?recursive=1&_=${Date.now()}`,
+    );
+    return data.tree
+      .filter((item) => item.type !== 'commit') // 다른 레포를 가리키는 서브모듈
+      .map(({ path, type, sha, size }) => ({ path, sha, size: size ?? 0, folder: type === 'tree' }));
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 409) return []; // 커밋이 없는 레포
+    throw error;
+  }
+}
+
+export async function fetchCode(token: string, project: Project, file: RepoFile) {
+  const response = await request(token, `/repos/${project.fullName}/git/blobs/${file.sha}`, {
+    accept: 'application/vnd.github.raw+json',
+  });
+  return response.text();
 }

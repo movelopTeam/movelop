@@ -1,7 +1,8 @@
-import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '../components/Button';
-import { font, gutter } from '../theme';
+import { Text } from '../components/Text';
+import { gutter } from '../theme';
 
 export function StartScreen({ onStart }: { onStart: () => void }) {
   const { width } = useWindowDimensions();
@@ -33,7 +34,6 @@ const styles = StyleSheet.create({
   title: {
     alignSelf: 'flex-start',
     marginLeft: 48,
-    fontFamily: font,
     fontSize: 40,
     lineHeight: 49,
     fontWeight: '700',
@@ -44,7 +44,6 @@ const styles = StyleSheet.create({
   github: { width: 20, height: 20 },
   terms: {
     position: 'absolute',
-    fontFamily: font,
     fontSize: 11,
     lineHeight: 15,
     color: '#343434',

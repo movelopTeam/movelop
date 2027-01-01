@@ -1,7 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
-import { colors, font } from '../theme';
+import { Pressable, StyleSheet } from 'react-native';
+import { colors } from '../theme';
+import { Text } from './Text';
 
 const HEIGHT = 52;
 
@@ -55,5 +56,5 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   disabled: { opacity: 0.4 },
-  label: { fontFamily: font, fontSize: 16, fontWeight: '500', color: '#FFFFFF' },
+  label: { fontSize: 16, fontWeight: '500', color: '#FFFFFF' },
 });
