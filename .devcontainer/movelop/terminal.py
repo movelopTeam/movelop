@@ -1,5 +1,6 @@
 # Movelop 앱이 접속하는 터미널. 앱이 끊겨도 셸은 계속 돈다.
-import asyncio, base64, collections, fcntl, hashlib, json, os, pty, signal, struct, termios, time
+import asyncio, base64, collections, fcntl, gzip, hashlib, json, os, pty, re, signal, struct
+import subprocess, tempfile, termios, time
 
 PORT = 7681
 KEEP = 200_000  # 다시 접속했을 때 보여줄 지난 출력(바이트)
@@ -91,6 +92,193 @@ def used():
 used.last = -NOTIFY - 1
 
 
+def git(*args):
+    try:
+        done = subprocess.run(
+            ['git', '-C', ROOT, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def said(*args):
+    return (git(*args) or b'').decode().strip()
+
+
+# 앱이 준 파일을 넣는다. 무엇을 넣었는지 .git 안에 적어 두고, 터미널에서 고친 것은 덮어쓰지 않는다
+class Placer:
+    def __init__(self):
+        folder = os.path.join(ROOT, said('rev-parse', '--git-path', 'movelop'))
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        self.store = os.path.join(folder, 'placed.json')
+        try:
+            with open(self.store) as file:
+                saved = json.load(file)
+        except (OSError, ValueError):
+            saved = {'files': {}}
+        self.branch = saved.get('branch')
+        self.env = set(saved.get('env', []))
+        self.files = {p: None if d is None else base64.b64decode(d) for p, d in saved['files'].items()}
+
+    def save(self):
+        saved = {
+            'branch': self.branch,
+            'env': sorted(self.env),
+            'files': {p: None if d is None else base64.b64encode(d).decode() for p, d in self.files.items()},
+        }
+        with open(os.open(self.store + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as file:
+            json.dump(saved, file)
+        os.replace(self.store + '.new', self.store)
+
+    def where(self, path):
+        parts = path.split('/')
+        full = os.path.join(ROOT, path)
+        inside = os.path.realpath(full) == os.path.join(os.path.realpath(ROOT), path)
+        if not inside or any(part.lower() in ('', '.', '..', '.git') for part in parts):
+            raise ValueError(path)
+        return full
+
+    def look(self, path):
+        try:
+            with open(self.where(path), 'rb') as file:
+                return file.read()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def write(self, path, data, mode=None):
+        full = self.where(path)
+        if data is not None:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'wb') as file:
+                file.write(data)
+            if mode == '100755':
+                os.chmod(full, 0o755)
+            return
+        if os.path.exists(full):
+            os.remove(full)
+        folder = os.path.dirname(full)
+        while folder != ROOT and os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
+
+    # 앱이 넣은 그대로면 커밋된 내용으로 되돌린다
+    def undo(self, path):
+        if self.look(path) == self.files[path]:
+            self.write(path, git('show', 'HEAD:' + path))
+        del self.files[path]
+        self.env.discard(path)
+
+    def undo_code(self):
+        for path in [path for path in self.files if path not in self.env]:
+            self.undo(path)
+
+    # GitHub에 새로 올라온 것을 받는다. 터미널에서 한 일과 부딪히면 그대로 둔다
+    def catch_up(self, branch, home):
+        now = said('symbolic-ref', '--short', 'HEAD')
+        remote = 'refs/remotes/origin/' + branch
+        if git('fetch', '-q', 'origin', f'+refs/heads/{branch}:{remote}') is None:
+            return
+        if now != branch:
+            if now not in (home, self.branch):
+                return
+            self.undo_code()
+            if said('status', '--porcelain', '-uno'):
+                return
+            if git('switch', '-q', branch) is None and git('switch', '-q', '-c', branch, '--track', 'origin/' + branch) is None:
+                return
+            self.branch = branch
+        if said('rev-list', '--count', 'HEAD..' + remote) not in ('', '0') and said('rev-list', '--count', remote + '..HEAD') == '0':
+            self.undo_code()
+            git('merge', '-q', '--ff-only', remote)
+
+    def merge(self, mine, base, theirs):
+        if None in (mine, base, theirs) or any(b'\0' in data for data in (mine, base, theirs)):
+            return None
+        with tempfile.TemporaryDirectory() as folder:
+            names = [os.path.join(folder, name) for name in ('mine', 'base', 'theirs')]
+            for name, data in zip(names, (mine, base, theirs)):
+                with open(name, 'wb') as file:
+                    file.write(data)
+            return git('merge-file', '-p', *names)
+
+    # 넣었으면 True, 터미널에서도 같은 곳을 고쳤으면 False
+    def put(self, file, data, force, keep):
+        path, now = file['path'], self.look(file['path'])
+        if now != data and not keep:
+            if path in self.files:
+                base = self.files[path]
+                if base == data and not force:
+                    return True  # 넣은 뒤에 터미널에서 고쳤다
+            else:
+                base = git('cat-file', 'blob', file['sha']) if file.get('sha') else None
+            if not force and now != base:
+                data_now = self.merge(now, base, data)
+                if data_now is None:
+                    return False
+                self.write(path, data_now, file.get('mode'))
+            else:
+                self.write(path, data, file.get('mode'))
+        self.files[path] = data
+        return True
+
+    # .env가 터미널에서 커밋되지 않게 이 Codespace에서만 무시한다
+    def hide(self, paths):
+        name = os.path.join(ROOT, said('rev-parse', '--git-path', 'info/exclude'))
+        os.makedirs(os.path.dirname(name), exist_ok=True)
+        with open(name, 'a+') as file:
+            file.seek(0)
+            text = file.read()
+            lines = ['/' + re.sub(r'([\\*?\[\] ])', r'\\\1', path) for path in paths]
+            new = [line for line in lines if line not in text.split('\n')]
+            if new:
+                file.write(('' if text.endswith('\n') or not text else '\n') + '\n'.join(new) + '\n')
+
+    def run(self, sent):
+        files, clashes, failed = sent['files'], [], []
+        if not files and not self.files:
+            return {'clashes': [], 'failed': []}
+        try:
+            self.catch_up(sent['branch'], sent['home'])
+            paths = {file['path'] for file in files}
+            for path in [path for path in self.files if path not in paths]:
+                if path not in self.env or sent['env']:
+                    self.undo(path)
+            self.hide([file['path'] for file in files if file.get('env')])
+            for file in files:
+                path, text = file['path'], file['text']
+                try:
+                    data = text if text is None else base64.b64decode(text) if file.get('base64') else text.encode()
+                    if not self.put(file, data, path in sent.get('force', []), path in sent.get('keep', [])):
+                        clashes.append(path)
+                    elif file.get('env'):
+                        self.env.add(path)
+                except (OSError, ValueError):
+                    failed.append(path)
+        finally:
+            self.save()
+        return {'clashes': clashes, 'failed': failed}
+
+
+def place(data):
+    try:
+        return Placer().run(json.loads(gzip.decompress(base64.b64decode(data))))
+    except Exception as error:
+        print('place', type(error).__name__, flush=True)
+        return {'clashes': [], 'failed': [], 'error': True}
+
+
+async def put(data, writer):
+    async with put.lock:
+        result = await asyncio.get_running_loop().run_in_executor(None, place, data)
+    writer.write(frame(json.dumps({'placed': result}).encode(), 1))
+
+
+put.lock = asyncio.Lock()
+put.tasks = set()
+
+
 class Shell:
     def __init__(self, size):
         self.log = collections.deque()
@@ -167,7 +355,7 @@ Shell.now = None
 
 
 async def talk(reader, writer):
-    shell, parts = None, b''
+    shell, parts, sent = None, b'', []
     while True:
         last, op, data = await read_frame(reader)
         if op == 8:
@@ -185,6 +373,8 @@ async def talk(reader, writer):
             shell = Shell.now = Shell.now or Shell(message['size'])
             if shell.client and shell.client is not writer:
                 shell.client.write(frame(b'{"moved":true}', 1) + frame(b'', 8))
+            # 파일을 받을 수 있는 프로그램이라고 먼저 알린다
+            writer.write(frame(b'{"places":true}', 1))
             # 첫 묶음은 비어 있어도 보낸다. 앱은 이것을 지난 출력으로 안다
             writer.write(frame(b''.join(shell.log)))
             shell.client = writer
@@ -193,6 +383,14 @@ async def talk(reader, writer):
         if 'input' in message:
             used()
             await shell.write(message['input'].encode())
+        if 'put' in message:
+            used()
+            sent.append(message['put'])
+            if message['last']:
+                task = asyncio.ensure_future(put(''.join(sent), writer))
+                put.tasks.add(task)
+                task.add_done_callback(put.tasks.discard)
+                sent = []
         if 'ping' in message:
             writer.write(frame(b'{"pong":true}', 1))
 
