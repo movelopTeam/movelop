@@ -1,0 +1,13 @@
+{
+  "name": "Movelop",
+  "forwardPorts": [
+    7681
+  ],
+  "portsAttributes": {
+    "7681": {
+      "label": "Movelop",
+      "onAutoForward": "silent"
+    }
+  },
+  "postStartCommand": "setsid nohup python3 .devcontainer/movelop/terminal.py > /tmp/movelop-terminal.log 2>&1 < /dev/null & sleep 1"
+}
