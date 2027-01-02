@@ -1,8 +1,15 @@
 import { RELAY_URL } from '../config';
 import { bodyOf } from '../editor';
-import { fileName } from '../files';
 import { type Selection, selectedText } from '../selection';
-import { AnswerError, type EditRequest, type EditResult, FREE_CONTEXT } from './prompt';
+import {
+  AnswerError,
+  type Answers,
+  type Ask,
+  type EditRequest,
+  type Kind,
+  parseAnswer,
+  promptOf,
+} from './prompt';
 import { type ProviderId, providerOf } from './providers';
 import { type Choice, loadKey, loadSession, saveSession } from './settings';
 
@@ -23,13 +30,9 @@ export class AIError extends Error {
 }
 
 const TIMEOUT = 120_000;
-const OWN_CONTEXT = 200_000;
+export const OWN_CONTEXT = 200_000;
 
-// 비밀번호나 키가 들어 있을 파일은 AI에 보내지 않는다
-export const isSecret = (path: string) =>
-  /^\.env(\..+)?$|\.(pem|key|p8|p12|pfx|jks|keystore)$|^id_(rsa|dsa|ecdsa|ed25519)$|^\.(npmrc|netrc)$/i.test(
-    fileName(path),
-  ) && !/\.(example|sample|template)$/i.test(path);
+export { isSecret } from '../secret';
 
 // 고른 줄과 그 주변을 limit 글자 안에서 담는다. 위아래를 번갈아 늘린다
 export function requestOf(
@@ -102,12 +105,16 @@ export async function checkKey(id: ProviderId, key: string) {
   if (status !== 200 && status !== 403) throw new AIError('failed');
 }
 
-async function editWithKey(id: ProviderId, edit: EditRequest, signal: AbortSignal) {
+async function askWithKey<K extends Kind>(
+  id: ProviderId,
+  ask: Extract<Ask, { kind: K }>,
+  signal: AbortSignal,
+): Promise<Answers[K]> {
   const key = await loadKey(id);
   if (!key) throw new AIError('key');
   const provider = providerOf(id);
-  const { status, data } = await send(provider.edit(key, edit), signal);
-  if (status === 200) return provider.result(data);
+  const { status, data } = await send(provider.ask(key, promptOf(ask)), signal);
+  if (status === 200) return parseAnswer<K>(ask.kind as K, provider.answer(data));
   if (status === 401 || (id === 'gemini' && isBadGeminiKey(data))) throw new AIError('key');
   if (status === 402 || status === 429) throw new AIError('credit');
   if (status >= 500) throw new AIError('busy');
@@ -131,10 +138,10 @@ async function startSession(token: string, signal: AbortSignal) {
   return data.session as string;
 }
 
-async function editFree(token: string, edit: EditRequest, signal: AbortSignal): Promise<EditResult> {
+async function askFree(token: string, ask: Ask, signal: AbortSignal) {
   const saved = await loadSession();
   const run = (session: string) =>
-    send({ url: `${RELAY_URL}/edit`, headers: { Authorization: `Bearer ${session}` }, body: edit }, signal);
+    send({ url: `${RELAY_URL}/edit`, headers: { Authorization: `Bearer ${session}` }, body: ask }, signal);
   let answer = await run(saved ?? (await startSession(token, signal)));
   if (answer.status === 401) answer = await run(await startSession(token, signal));
   if (answer.status === 200) return answer.data;
@@ -143,22 +150,20 @@ async function editFree(token: string, edit: EditRequest, signal: AbortSignal): 
   throw new AIError(answer.status === 503 ? 'busy' : 'failed');
 }
 
-export async function askEdit(
+export async function askAi<K extends Kind>(
   choice: Choice,
   token: string,
-  file: { path: string; lines: string[]; selection: Selection; request: string },
+  ask: Extract<Ask, { kind: K }>,
   signal: AbortSignal,
-): Promise<EditResult> {
-  const limit = choice === 'free' ? FREE_CONTEXT : OWN_CONTEXT;
-  const edit = requestOf(file.path, file.lines, file.selection, file.request, limit);
+): Promise<Answers[K]> {
   const stop = new AbortController();
   const abort = () => stop.abort();
   const timer = setTimeout(abort, TIMEOUT);
   signal.addEventListener('abort', abort);
   try {
     return choice === 'free'
-      ? await editFree(token, edit, stop.signal)
-      : await editWithKey(choice, edit, stop.signal);
+      ? await askFree(token, ask, stop.signal)
+      : await askWithKey<K>(choice, ask, stop.signal);
   } catch (error) {
     if (error instanceof AnswerError) throw new AIError('failed');
     throw error;

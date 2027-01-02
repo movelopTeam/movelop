@@ -11,8 +11,16 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Turn } from '../ai/prompt';
 import { blockSecret, useAiEdit } from '../ai/useAiEdit';
-import { AiRequest, AiResult, AiSheet, REQUEST_HEIGHT, RESULT_HEIGHT } from '../components/AiPanels';
+import { AI_BUTTON, AiButton } from '../components/AiButton';
+import {
+  AiLimit,
+  AiRequest,
+  AiResult,
+  REQUEST_HEIGHT,
+  RESULT_HEIGHT,
+} from '../components/AiPanels';
 import { CodeEditor, type EditStart } from '../components/CodeEditor';
 import {
   CodeLine,
@@ -27,6 +35,7 @@ import {
 } from '../components/CodeList';
 import { EditButton, HeaderButton } from '../components/HeaderButton';
 import { SelectionLayer } from '../components/SelectionLayer';
+import { Sheet } from '../components/Sheet';
 import { Text } from '../components/Text';
 import { WorkHeader } from '../components/WorkHeader';
 import { type Draft, isEditable } from '../drafts';
@@ -54,6 +63,9 @@ type Props = {
   changes: number;
   created?: boolean; // 방금 만든 파일이라 바로 고치기 시작한다
   onSave: (base: string, text: string) => void;
+  onFinish?: (text: string) => void; // 수정을 마쳤다
+  onAi: () => void; // 파일이나 프로젝트 전체를 맡기는 창
+  onAnswer: (turn: Turn) => void;
   onAiSettings: () => void;
   onChanges: () => void;
   onBack: () => void;
@@ -68,6 +80,9 @@ export function CodeScreen({
   changes,
   created = false,
   onSave,
+  onFinish,
+  onAi,
+  onAnswer,
   onAiSettings,
   onChanges,
   onBack,
@@ -88,8 +103,9 @@ export function CodeScreen({
   const list = useRef<FlatList<Row>>(null);
 
   const base = draft?.base ?? fetched;
-  const code = draft?.text ?? fetched;
-  const needed = code === null;
+  const unreadable = !!draft?.base64; // PC에서 이어받은, 글이 아닌 파일
+  const code = unreadable ? null : (draft?.text ?? fetched);
+  const needed = code === null && !unreadable;
 
   useEffect(() => {
     if (!needed) return;
@@ -142,6 +158,7 @@ export function CodeScreen({
     path: file.path,
     code,
     lines: source,
+    onAnswer,
     onSettings: onAiSettings,
     onExpired,
   });
@@ -182,7 +199,7 @@ export function CodeScreen({
         element: (
           <AiRequest
             initial={asking.request}
-            busy={ai.busy}
+            waiting={ai.busy ? '답을 준비하고 있어요' : null}
             onChange={ai.type}
             onSend={ai.send}
             onStop={ai.stop}
@@ -292,6 +309,7 @@ export function CodeScreen({
             view.current = { top: line * LINE, left: 0, height: 0 };
             onSave(base, text);
             setOriginal(null);
+            onFinish?.(text);
           }}
           onAi={(text, line, picked) => {
             if (blockSecret(file.path)) return;
@@ -325,7 +343,7 @@ export function CodeScreen({
                 longest={longest}
                 numberWidth={numberWidth}
                 firstLine={firstLine}
-                paddingBottom={insets.bottom + 24}
+                paddingBottom={insets.bottom + 24 + AI_BUTTON}
                 extraData={[selection, asked]}
                 locked={dragging}
                 onTop={(y) => {
@@ -384,20 +402,18 @@ export function CodeScreen({
                 )}
               />
             </KeyboardAvoidingView>
-          ) : message ? (
-            <Text style={styles.message}>{message}</Text>
+          ) : message || unreadable ? (
+            <Text style={styles.message}>{message || '코드 파일이 아니라서 열 수 없어요'}</Text>
           ) : (
             <ActivityIndicator style={styles.loading} color={colors.sub} />
           )}
+          {lines && !reviewing && !selection && <AiButton onPress={onAi} />}
         </>
       )}
-      {ai.sheet && (
-        <AiSheet
-          kind={ai.sheet}
-          onAddKey={ai.addKey}
-          onAgree={ai.agree}
-          onClose={ai.closeSheet}
-        />
+      {ai.limited && (
+        <Sheet onClose={ai.closeLimit}>
+          <AiLimit onAddKey={ai.addKey} onClose={ai.closeLimit} />
+        </Sheet>
       )}
     </View>
   );

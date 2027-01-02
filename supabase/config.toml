@@ -1,0 +1,5 @@
+project_id = "movelop"
+
+# 로그인은 이 함수가 직접 확인한다(GitHub → 30일짜리 전용 토큰)
+[functions.backup]
+verify_jwt = false

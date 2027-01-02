@@ -10,7 +10,7 @@ import { WorkHeader } from '../components/WorkHeader';
 import type { Draft } from '../drafts';
 import { fileName, folderName, type RepoFile } from '../files';
 import { fetchHead, GitHubError } from '../github';
-import { downloadMedia, LfsError, type MediaKind, saveSvg } from '../media';
+import { downloadMedia, LfsError, type MediaKind, saveDraftMedia } from '../media';
 import type { Project } from '../projects';
 import { colors, gutter } from '../theme';
 import { useBack } from './useBack';
@@ -45,7 +45,6 @@ export function MediaScreen({
   const [uri, setUri] = useState('');
   const [message, setMessage] = useState('');
   const [limit, setLimit] = useState<{ maxWidth: number; maxHeight: number }>();
-  const text = draft?.text;
 
   useBack(onBack);
 
@@ -55,12 +54,13 @@ export function MediaScreen({
       setMessage('');
       try {
         const saved =
-          text === undefined ? await downloadMedia(token, project, file, stop.signal) : saveSvg(text);
+          draft ? saveDraftMedia(draft) : await downloadMedia(token, project, file, stop.signal);
         if (!stop.signal.aborted) setUri(saved);
       } catch (error) {
         if (stop.signal.aborted) return;
         if (error instanceof LfsError) return setMessage('Git LFS로 올린 파일이라 열 수 없어요');
         setMessage('파일을 불러오지 못했어요');
+        if (project.local) return;
         // 내려받기 오류에는 상태 코드가 없어서 로그인이 풀렸는지 따로 확인한다
         fetchHead(token, project).catch((reason) => {
           if (stop.signal.aborted) return;
@@ -70,7 +70,7 @@ export function MediaScreen({
     };
     load();
     return () => stop.abort();
-  }, [token, project, file, text, onExpired]);
+  }, [token, project, file, draft, onExpired]);
 
   const fail = useCallback(
     () =>

@@ -3,6 +3,7 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CodeLine, CodeList, LINE, longestOf, numberWidthOf } from '../components/CodeList';
 import { HeaderButton } from '../components/HeaderButton';
+import { Text } from '../components/Text';
 import { WorkHeader } from '../components/WorkHeader';
 import { type DiffLine, hunksOf } from '../diff';
 import type { Draft } from '../drafts';
@@ -11,7 +12,8 @@ import { highlight } from '../highlight';
 import { colors } from '../theme';
 import { useBack } from './useBack';
 
-type Props = { draft: Draft; onRestore: () => void; onBack: () => void };
+// onRestore가 없으면 보기만 한다
+type Props = { draft: Draft; onRestore?: () => void; onBack: () => void };
 
 export function DiffScreen({ draft, onRestore, onBack }: Props) {
   const insets = useSafeAreaInsets();
@@ -19,6 +21,7 @@ export function DiffScreen({ draft, onRestore, onBack }: Props) {
 
   // 묶음 사이에는 null을 넣어 한 줄 띄운다
   const { rows, longest, numberWidth } = useMemo(() => {
+    if (draft.base64) return { rows: [], longest: 0, numberWidth: 0 };
     const before = highlight(draft.path, draft.base);
     const after = highlight(draft.path, draft.text);
     const lines = hunksOf(draft.base, draft.text).flatMap((hunk, index) => {
@@ -54,41 +57,45 @@ export function DiffScreen({ draft, onRestore, onBack }: Props) {
         subtitle={folderName(draft.path)}
         onBack={onBack}
       >
-        <HeaderButton label={label} color={colors.danger} onPress={restore} />
+        {onRestore && <HeaderButton label={label} color={colors.danger} onPress={restore} />}
       </WorkHeader>
-      <CodeList
-        data={rows}
-        longest={longest}
-        numberWidth={numberWidth}
-        firstLine={0}
-        paddingBottom={insets.bottom + 24}
-        renderItem={(row, _index, pin) =>
-          row ? (
-            <CodeLine
-              label={row.kind === 'add' ? '+' : row.kind === 'remove' ? '−' : String(row.new + 1)}
-              labelColor={
-                row.kind === 'add'
-                  ? colors.added
-                  : row.kind === 'remove'
-                    ? colors.danger
-                    : undefined
-              }
-              background={
-                row.kind === 'add'
-                  ? colors.addedField
-                  : row.kind === 'remove'
-                    ? colors.removedField
-                    : undefined
-              }
-              tokens={row.tokens}
-              numberWidth={numberWidth}
-              pin={pin}
-            />
-          ) : (
-            <View style={styles.gap} />
-          )
-        }
-      />
+      {draft.base64 ? (
+        <Text style={styles.message}>코드 파일이 아니라서 볼 수 없어요</Text>
+      ) : (
+        <CodeList
+          data={rows}
+          longest={longest}
+          numberWidth={numberWidth}
+          firstLine={0}
+          paddingBottom={insets.bottom + 24}
+          renderItem={(row, _index, pin) =>
+            row ? (
+              <CodeLine
+                label={row.kind === 'add' ? '+' : row.kind === 'remove' ? '−' : String(row.new + 1)}
+                labelColor={
+                  row.kind === 'add'
+                    ? colors.added
+                    : row.kind === 'remove'
+                      ? colors.danger
+                      : undefined
+                }
+                background={
+                  row.kind === 'add'
+                    ? colors.addedField
+                    : row.kind === 'remove'
+                      ? colors.removedField
+                      : undefined
+                }
+                tokens={row.tokens}
+                numberWidth={numberWidth}
+                pin={pin}
+              />
+            ) : (
+              <View style={styles.gap} />
+            )
+          }
+        />
+      )}
     </View>
   );
 }
@@ -96,4 +103,5 @@ export function DiffScreen({ draft, onRestore, onBack }: Props) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   gap: { height: LINE },
+  message: { marginTop: 60, fontSize: 16, lineHeight: 22, textAlign: 'center', color: colors.sub },
 });

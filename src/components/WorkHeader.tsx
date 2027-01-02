@@ -4,9 +4,15 @@ import { colors, gutter } from '../theme';
 import { BackIcon } from './Icons';
 import { Text } from './Text';
 
-type Props = { title: string; subtitle: string; onBack: () => void; children?: ReactNode };
+type Props = {
+  title: string;
+  subtitle: string;
+  note?: string; // 부제목 뒤에 붙는 말. 부제목이 길어도 잘리지 않는다
+  onBack: () => void;
+  children?: ReactNode;
+};
 
-export function WorkHeader({ title, subtitle, onBack, children }: Props) {
+export function WorkHeader({ title, subtitle, note, onBack, children }: Props) {
   return (
     <View style={styles.header}>
       <Pressable
@@ -22,9 +28,12 @@ export function WorkHeader({ title, subtitle, onBack, children }: Props) {
           {title}
         </Text>
         {!!subtitle && (
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {subtitle}
-          </Text>
+          <View style={styles.line}>
+            <Text style={[styles.subtitle, styles.name]} numberOfLines={1}>
+              {subtitle}
+            </Text>
+            {!!note && <Text style={styles.subtitle}>{` · ${note}`}</Text>}
+          </View>
         )}
       </View>
       {children}
@@ -48,5 +57,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.36,
     color: colors.text,
   },
+  line: { flexDirection: 'row' },
+  name: { flexShrink: 1 },
   subtitle: { fontSize: 14, lineHeight: 20, color: colors.sub },
 });

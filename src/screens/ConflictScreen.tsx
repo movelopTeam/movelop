@@ -22,7 +22,9 @@ type Row =
   | { kind: 'gap' };
 
 type Props = {
-  branch: string;
+  mineLabel?: string;
+  theirsLabel: string;
+  submitLabel?: string;
   clashes: Clash[];
   busy: boolean;
   onSubmit: (sides: Side[][]) => void;
@@ -30,7 +32,7 @@ type Props = {
 };
 
 function rowsOf({ draft, theirs, regions }: Clash, file: number): Row[] {
-  const mine = highlight(draft.path, draft.text);
+  const mine = highlight(draft.path, draft.base64 ? '' : draft.text);
   const other = highlight(draft.path, theirs ?? '');
   const rows: Row[] = [];
   let conflict = 0;
@@ -64,7 +66,15 @@ function rowsOf({ draft, theirs, regions }: Clash, file: number): Row[] {
   return rows;
 }
 
-export function ConflictScreen({ branch, clashes, busy, onSubmit, onBack }: Props) {
+export function ConflictScreen({
+  mineLabel = '내 변경',
+  theirsLabel,
+  submitLabel = '커밋·푸시',
+  clashes,
+  busy,
+  onSubmit,
+  onBack,
+}: Props) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [sides, setSides] = useState<Record<string, Side>>({});
@@ -143,7 +153,7 @@ export function ConflictScreen({ branch, clashes, busy, onSubmit, onBack }: Prop
             <View style={{ backgroundColor: background }}>
               <Animated.View style={[styles.choice, pinned]}>
                 <Text style={styles.label}>
-                  {row.side === 'mine' ? '내 변경' : `${branch}의 변경`}
+                  {row.side === 'mine' ? mineLabel : theirsLabel}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -164,7 +174,7 @@ export function ConflictScreen({ branch, clashes, busy, onSubmit, onBack }: Prop
       />
       <View style={[styles.action, { paddingBottom: insets.bottom + 32 }]}>
         <Button
-          label="커밋·푸시"
+          label={submitLabel}
           width={width - gutter * 2}
           disabled={!ready || busy}
           onPress={submit}

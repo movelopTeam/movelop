@@ -1,5 +1,8 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import type { Draft } from './drafts';
 import { fileName, type RepoFile } from './files';
+import { bytesOf } from './handoff/server';
+import { localFile } from './handoff/local';
 import { rawFile } from './github';
 import type { Project } from './projects';
 
@@ -39,6 +42,12 @@ export async function downloadMedia(
   const target = new File(saved, `${file.sha}.${extension(file.path)}`);
   if (target.exists) return target.uri;
 
+  if (project.local) {
+    const { content, base64 } = localFile(project.id, file.sha);
+    target.write(base64 ? bytesOf(content) : content);
+    return target.uri;
+  }
+
   const { url, headers } = rawFile(token, project, file.sha);
   // 받다가 끊긴 파일을 다 받은 것으로 여기지 않게 다른 이름으로 받는다
   const part = new File(saved, `${file.sha}-${Date.now()}.part`);
@@ -53,10 +62,10 @@ export async function downloadMedia(
   }
 }
 
-// 아직 커밋하지 않은 SVG를 이미지로 보여줄 파일
-export function saveSvg(text: string) {
-  const file = new File(prepare(), `draft-${Date.now()}.svg`);
-  file.write(text);
+// 아직 커밋하지 않은 이미지, 오디오, 영상을 보여줄 파일
+export function saveDraftMedia({ path, text, base64 }: Draft) {
+  const file = new File(prepare(), `draft-${Date.now()}.${extension(path)}`);
+  file.write(base64 ? bytesOf(text) : text);
   return file.uri;
 }
 

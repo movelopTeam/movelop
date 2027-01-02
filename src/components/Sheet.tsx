@@ -19,7 +19,9 @@ export function Sheet({ onClose, children }: { onClose: () => void; children: Re
         keyboardVerticalOffset={-(insets.bottom + 16)}
         style={styles.dim}
       >
-        <Pressable style={styles.outside} accessibilityLabel="닫기" onPress={onClose} />
+        <Pressable
+          style={[styles.outside, { minHeight: insets.top + 16 }]}
+          accessibilityLabel="닫기" onPress={onClose} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 32 }]}>{children}</View>
       </KeyboardAvoidingView>
     </Modal>
@@ -38,6 +40,7 @@ const styles = StyleSheet.create({
   dim: { flex: 1, backgroundColor: 'rgba(8, 14, 45, 0.4)' },
   outside: { flex: 1 },
   sheet: {
+    flexShrink: 1,
     paddingTop: 28,
     paddingHorizontal: gutter,
     borderTopLeftRadius: 24,

@@ -27,6 +27,7 @@ import {
   renameProject,
   type User,
 } from '../github';
+import { fetchLocalProjects } from '../handoff/server';
 import {
   groupProjects,
   loadCache,
@@ -62,6 +63,7 @@ export function MainScreen({ token, onOpen, onAiSettings, onLogout, onExpired }:
   const [creating, setCreating] = useState(false);
   const avatar = useRef<HostInstance>(null);
   const active = useRef(true);
+  const local = useRef<Project[]>([]); // PC에만 있는 프로젝트. 받지 못하면 전에 받은 것을 보여준다
 
   useEffect(() => {
     active.current = true;
@@ -87,8 +89,13 @@ export function MainScreen({ token, onOpen, onAiSettings, onLogout, onExpired }:
   const load = useCallback(async () => {
     try {
       const nextUser = await fetchUser(token);
-      const nextProjects = await fetchProjects(token, nextUser.login);
+      const [repos, onPc] = await Promise.all([
+        fetchProjects(token, nextUser.login),
+        fetchLocalProjects(token).catch(() => local.current),
+      ]);
       if (!active.current) return; // 불러오는 중에 로그아웃한 경우
+      local.current = onPc;
+      const nextProjects = [...repos, ...onPc];
       setUser(nextUser);
       setProjects(nextProjects);
       setFailed(false);
@@ -107,6 +114,7 @@ export function MainScreen({ token, onOpen, onAiSettings, onLogout, onExpired }:
       if (cache) {
         setUser(cache.user);
         setProjects(cache.projects);
+        local.current = cache.projects.filter((project) => project.local);
       }
       await load();
     };

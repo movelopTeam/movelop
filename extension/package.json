@@ -1,0 +1,129 @@
+{
+  "name": "movelop",
+  "displayName": "Movelop.",
+  "description": "커밋하지 않은 작업과 .env를 백업하고 폰에서 이어서 작업하세요.",
+  "version": "0.1.0",
+  "publisher": "movelop",
+  "private": true,
+  "license": "UNLICENSED",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "신뢰하는 폴더에서만 사용할 수 있습니다."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "movelop.on",
+        "title": "백업 켜기",
+        "category": "Movelop"
+      },
+      {
+        "command": "movelop.off",
+        "title": "백업 끄기",
+        "category": "Movelop"
+      },
+      {
+        "command": "movelop.env",
+        "title": ".env 제외",
+        "category": "Movelop"
+      },
+      {
+        "command": "movelop.now",
+        "title": "지금 백업",
+        "category": "Movelop",
+        "icon": "$(sync)"
+      }
+    ],
+    "icons": {
+      "movelop-logo": {
+        "description": "Movelop. 로고",
+        "default": {
+          "fontPath": "./logo.woff",
+          "fontCharacter": "\\E001"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "movelop",
+          "title": "Movelop.",
+          "icon": "logo.svg"
+        }
+      ]
+    },
+    "views": {
+      "movelop": [
+        {
+          "id": "movelop.status",
+          "name": "백업",
+          "icon": "logo.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "movelop.status",
+        "when": "movelop.state == off",
+        "contents": "커밋하지 않은 작업을 폰에서 이어서 할 수 있어요.\n[백업 켜기](command:movelop.on)"
+      },
+      {
+        "view": "movelop.status",
+        "when": "movelop.state == none",
+        "contents": "백업할 폴더를 열어 주세요."
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "movelop.now",
+          "when": "view == movelop.status && movelop.state == on",
+          "group": "navigation"
+        },
+        {
+          "command": "movelop.env",
+          "when": "view == movelop.status && movelop.state == on",
+          "group": "1_movelop@1"
+        },
+        {
+          "command": "movelop.off",
+          "when": "view == movelop.status && movelop.state == on",
+          "group": "1_movelop@2"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node build.mjs",
+    "test": "node test.ts",
+    "package": "npm run check && npm run build && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "~6.0.3"
+  }
+}

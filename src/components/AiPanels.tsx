@@ -14,7 +14,7 @@ import { MAX_REQUEST } from '../ai/prompt';
 import { colors, gutter, inputFont } from '../theme';
 import { Button, SecondaryButton } from './Button';
 import { AiIcon, CheckIcon, CloseIcon, SendIcon, StopIcon } from './Icons';
-import { Sheet, SheetTitle } from './Sheet';
+import { SheetTitle } from './Sheet';
 import { Text } from './Text';
 
 export const REQUEST_HEIGHT = 89;
@@ -22,17 +22,17 @@ export const RESULT_HEIGHT = 60;
 
 type RequestProps = {
   initial: string;
-  busy: boolean;
+  waiting: string | null; // 답을 기다리는 동안 보여줄 글
+  focused?: boolean;
   onChange: (text: string) => void;
   onSend: () => void;
   onStop: () => void;
 };
 
-const WAITING = '코드를 고치고 있어요';
 const WAVE = 4; // 빛이 지나가는 폭(글자 수)
 
 // 아이콘부터 마지막 글자까지 빛이 차례로 지나간다
-function Waiting() {
+function Waiting({ label }: { label: string }) {
   const [time] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const loop = Animated.loop(
@@ -47,7 +47,7 @@ function Waiting() {
     return () => loop.stop();
   }, [time]);
 
-  const length = WAITING.length + 1;
+  const length = label.length + 1;
   const glow = (index: number) => {
     const at = (place: number) => (place + WAVE) / (length + WAVE * 2);
     return {
@@ -62,14 +62,14 @@ function Waiting() {
   return (
     <View
       accessible
-      accessibilityLabel={WAITING}
+      accessibilityLabel={label}
       accessibilityLiveRegion="polite"
       style={styles.waiting}
     >
       <Animated.View style={[styles.waitingIcon, glow(0)]}>
         <AiIcon color={colors.navy} />
       </Animated.View>
-      {[...WAITING].map((letter, index) => (
+      {[...label].map((letter, index) => (
         <Animated.View key={index} style={glow(index + 1)}>
           <Text style={styles.waitingText}>{letter === ' ' ? '\u00a0' : letter}</Text>
         </Animated.View>
@@ -79,48 +79,54 @@ function Waiting() {
 }
 
 // 글자는 여기서만 들고 있어서 칠 때마다 코드 목록을 다시 그리지 않는다
-export function AiRequest({ initial, busy, onChange, onSend, onStop }: RequestProps) {
+export function RequestBox({ initial, waiting, focused = true, onChange, onSend, onStop }: RequestProps) {
   const [text, setText] = useState(initial);
   const empty = !text.trim();
 
   return (
-    <View style={styles.request}>
-      <View style={styles.box}>
-        {busy ? (
-          <View style={styles.sent}>
-            <Text style={styles.sentText} numberOfLines={1}>
-              {text.trim().replace(/\s+/g, ' ')}
-            </Text>
-            <Waiting />
-          </View>
-        ) : (
-          <TextInput
-            style={[styles.input, { fontFamily: inputFont(text || 'a') }]}
-            value={text}
-            onChangeText={(next) => {
-              setText(next);
-              onChange(next);
-            }}
-            accessibilityLabel="AI에게 할 요청"
-            multiline
-            autoFocus
-            maxLength={MAX_REQUEST}
-          />
-        )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={busy ? '멈추기' : '보내기'}
-          disabled={empty}
-          hitSlop={8}
-          style={[styles.send, empty && styles.disabled]}
-          onPress={busy ? onStop : onSend}
-        >
-          {busy ? <StopIcon /> : <SendIcon color="#FFFFFF" />}
-        </Pressable>
-      </View>
+    <View style={styles.box}>
+      {waiting ? (
+        <View style={styles.sent}>
+          <Text style={styles.sentText} numberOfLines={1}>
+            {text.trim().replace(/\s+/g, ' ')}
+          </Text>
+          <Waiting label={waiting} />
+        </View>
+      ) : (
+        <TextInput
+          style={[styles.input, { fontFamily: inputFont(text) }]}
+          value={text}
+          onChangeText={(next) => {
+            setText(next);
+            onChange(next);
+          }}
+          accessibilityLabel="AI에게 할 요청"
+          placeholder="고칠 내용이나 궁금한 점"
+          placeholderTextColor={colors.placeholder}
+          multiline
+          autoFocus={focused}
+          maxLength={MAX_REQUEST}
+        />
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={waiting ? '멈추기' : '보내기'}
+        disabled={empty}
+        hitSlop={8}
+        style={[styles.send, empty && styles.disabled]}
+        onPress={waiting ? onStop : onSend}
+      >
+        {waiting ? <StopIcon /> : <SendIcon color="#FFFFFF" />}
+      </Pressable>
     </View>
   );
 }
+
+export const AiRequest = (props: RequestProps) => (
+  <View style={styles.request}>
+    <RequestBox {...props} />
+  </View>
+);
 
 type ResultProps = { summary: string; onCancel: () => void; onApply: () => void };
 
@@ -150,40 +156,21 @@ export const AiResult = ({ summary, onCancel, onApply }: ResultProps) => (
   </View>
 );
 
-type SheetProps = {
-  kind: 'consent' | 'limit';
-  onAddKey: () => void;
-  onAgree: () => void;
-  onClose: () => void;
-};
-
-export function AiSheet({ kind, onAddKey, onAgree, onClose }: SheetProps) {
+export function AiLimit({ onAddKey, onClose }: { onAddKey: () => void; onClose: () => void }) {
   const { width } = useWindowDimensions();
   const half = (width - gutter * 2 - 8) / 2;
-  const consent = kind === 'consent';
 
   return (
-    <Sheet onClose={onClose}>
-      <SheetTitle>{consent ? '무료 AI를 사용할까요?' : '무료 AI 한도를 다 썼어요'}</SheetTitle>
+    <>
+      <SheetTitle>무료 AI 한도를 다 썼어요</SheetTitle>
       <Text style={styles.sheetText}>
-        {consent
-          ? '고른 코드와 주변 코드가 NVIDIA로 전송돼요.\nNVIDIA가 기록하고 AI 개선에 쓸 수 있어요.\n개인정보나 공개하면 안 되는 코드는 보내지 마세요.'
-          : '내 API 키를 추가하면 바로 이어서 쓸 수 있어요.\n입력한 요청은 그대로 있어요.'}
+        {'내 API 키를 추가하면 바로 이어서 쓸 수 있어요.\n입력한 요청은 그대로 있어요.'}
       </Text>
       <View style={styles.actions}>
-        {consent ? (
-          <>
-            <SecondaryButton label="내 키 추가" width={half} onPress={onAddKey} />
-            <Button label="동의하고 사용" width={half} onPress={onAgree} />
-          </>
-        ) : (
-          <>
-            <SecondaryButton label="닫기" width={half} onPress={onClose} />
-            <Button label="내 키 추가" width={half} onPress={onAddKey} />
-          </>
-        )}
+        <SecondaryButton label="닫기" width={half} onPress={onClose} />
+        <Button label="내 키 추가" width={half} onPress={onAddKey} />
       </View>
-    </Sheet>
+    </>
   );
 }
 

@@ -7,7 +7,6 @@ import { PROVIDERS, type ProviderId } from './providers';
 export type Choice = 'free' | ProviderId;
 
 const CHOICE = 'ai:choice';
-const CONSENT = 'ai:consent:nvidia'; // 코드를 받는 회사가 바뀌면 이름도 바꿔서 다시 동의받는다
 const SESSION = 'ai_session';
 const keyName = (id: ProviderId) => `ai_key_${id}`;
 
@@ -31,9 +30,6 @@ export async function loadChoice(): Promise<Choice | null> {
 }
 export const saveChoice = (choice: Choice) => write(CHOICE, choice);
 
-export const loadConsent = async () => (await read<boolean>(CONSENT)) ?? false;
-export const saveConsent = () => write(CONSENT, true);
-
 export const loadSession = () => SecureStore.getItemAsync(SESSION).catch(() => null);
 export const saveSession = (session: string) =>
   SecureStore.setItemAsync(SESSION, session).catch(() => {});
@@ -44,7 +40,7 @@ export const clearSession = () => SecureStore.deleteItemAsync(SESSION).catch(() 
 // 로그아웃하면 다음 사람이 이어 쓰지 않게 모두 지운다
 export async function clearAI() {
   await Promise.all([
-    AsyncStorage.multiRemove([CHOICE, CONSENT]),
+    AsyncStorage.removeItem(CHOICE),
     clearSession(),
     ...PROVIDERS.map(({ id }) => removeKey(id)),
   ]).catch(() => {});

@@ -12,7 +12,7 @@ type Props = {
   branch: string;
   drafts: Draft[];
   onOpen: (path: string) => void;
-  onCommit: () => void;
+  onCommit?: () => void; // GitHub 레포가 없으면 커밋할 수 없다
   onBack: () => void;
 };
 
@@ -38,7 +38,7 @@ export function ChangesScreen({ branch, drafts, onOpen, onCommit, onBack }: Prop
           />
         )}
       />
-      {drafts.length > 0 && (
+      {onCommit && drafts.length > 0 && (
         <View style={[styles.action, { paddingBottom: insets.bottom + 32 }]}>
           <Button label="커밋" width={width - gutter * 2} onPress={onCommit} />
         </View>

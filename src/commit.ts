@@ -9,6 +9,7 @@ import {
   GitHubError,
   push,
   type Upload,
+  uploadBlob,
 } from './github';
 import type { Project } from './projects';
 
@@ -38,6 +39,7 @@ async function plan(token: string, project: Project, drafts: Draft[], commit: st
   for (const draft of drafts) {
     const item = items.get(draft.path);
     if (!item && truncated) throw new Error('tree truncated');
+    if (!item && draft.deleted) continue; // 이미 지워졌다
     if (!item || item.type !== 'blob') {
       if (!draft.sha) {
         let taken = item !== undefined;
@@ -46,21 +48,30 @@ async function plan(token: string, project: Project, drafts: Draft[], commit: st
           if (parent && parent.type !== 'tree') taken = true;
         }
         if (taken) throw new PathTakenError(draft.path);
-        files.push(draft);
+        files.push(await uploadOf(token, project, draft, draft.mode));
         continue;
       }
-      const mine = draft.text.split('\n');
+      const mine = draft.base64 || draft.deleted ? [] : draft.text.split('\n');
       const regions: Region[] = [{ kind: 'conflict', mine, theirs: [], mineAt: 0, theirsAt: 0 }];
       clashes.push({ draft, commit, sha: '', theirs: null, regions });
       continue;
     }
     if (item.sha === draft.sha) {
-      files.push({ path: draft.path, mode: item.mode, text: draft.text });
+      files.push(await uploadOf(token, project, draft, item.mode));
+      continue;
+    }
+    if (draft.base64) {
+      const upload = await uploadOf(token, project, draft, item.mode);
+      if (upload.sha === item.sha) continue;
+      const regions: Region[] = [{ kind: 'conflict', mine: [], theirs: [], mineAt: 0, theirsAt: 0 }];
+      clashes.push({ draft, commit, sha: item.sha, theirs: '', regions });
       continue;
     }
     const theirs = await fetchCode(token, project, item.sha);
-    if (theirs === draft.text) continue; // 이미 올라가 있다
-    const regions = merge(draft.base, draft.text, theirs);
+    if (theirs === draft.text && !draft.deleted) continue; // 이미 올라가 있다
+    const regions: Region[] = draft.deleted
+      ? [{ kind: 'conflict', mine: [], theirs: theirs.split('\n'), mineAt: 0, theirsAt: 0 }]
+      : merge(draft.base, draft.text, theirs);
     if (regions.some(isConflict)) {
       clashes.push({ draft, commit, sha: item.sha, theirs, regions });
     } else {
@@ -69,6 +80,13 @@ async function plan(token: string, project: Project, drafts: Draft[], commit: st
     }
   }
   return { files, clashes };
+}
+
+async function uploadOf(token: string, project: Project, draft: Draft, mode: string): Promise<Upload> {
+  const { path, text } = draft;
+  if (draft.deleted) return { path, mode, text, sha: null };
+  if (draft.base64) return { path, mode, text, sha: await uploadBlob(token, project, text) };
+  return { path, mode, text };
 }
 
 // 브랜치에 커밋해서 올린다. 겹친 곳이 있으면 아무것도 올리지 않고 겹친 파일을 돌려준다
@@ -109,7 +127,8 @@ export async function commitToNewBranch(
   const { files, clashes } = await plan(token, project, drafts, parent);
   for (const { draft, regions } of clashes) {
     const text = resolve(regions, regions.filter(isConflict).map((): Side => 'mine'));
-    files.push({ path: draft.path, mode: draft.mode, text });
+    const mine = draft.base64 || draft.deleted ? draft : { ...draft, text };
+    files.push(await uploadOf(token, project, mine, draft.mode));
   }
   const now = new Date();
   const two = (value: number) => String(value).padStart(2, '0');
@@ -124,6 +143,9 @@ export async function commitToNewBranch(
 export function settle({ draft, commit, sha, theirs, regions }: Clash, sides: Side[]): Draft | null {
   if (theirs === null) {
     return sides[0] === 'mine' ? { ...draft, commit, sha: '', base: '' } : null;
+  }
+  if (draft.base64 || draft.deleted) {
+    return sides[0] === 'mine' ? { ...draft, commit, sha, base: theirs } : null;
   }
   const text = resolve(regions, sides);
   return text === theirs ? null : { ...draft, commit, sha, base: theirs, text };

@@ -1,4 +1,4 @@
-import { memo, type ReactElement, type Ref, useRef } from 'react';
+import { memo, type ReactElement, type Ref, useRef, useSyncExternalStore } from 'react';
 import {
   Animated,
   FlatList,
@@ -13,6 +13,7 @@ import {
 import { bodyOf, type Cursor } from '../editor';
 import { TAB, type Token } from '../highlight';
 import { codeFont, colors } from '../theme';
+import { KoreanRuns } from './KoreanRuns';
 
 export const LINE = 24;
 export const MAX_WIDTH = 12_000; // 한 줄이 아주 긴 파일은 여기서 …로 자른다
@@ -28,6 +29,14 @@ export function columnsOf(text: string) {
 
 // 글자 하나의 폭. 기기 글꼴마다 달라서 코드를 처음 그릴 때 잰다
 const measured = { char: 8.43, tab: 16.86, wide: 16.86 };
+
+// 한글은 프리텐다드로 그리되 입력창이 그리는 너비에 맞춘다. 너비를 재면 다시 그린다
+const watchers = new Set<() => void>();
+const watchWide = (watcher: () => void) => {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+};
+const useWide = () => useSyncExternalStore(watchWide, () => measured.wide);
 
 const charWidth = (char: string) =>
   char === '\t' || char === TAB
@@ -71,7 +80,10 @@ const Ruler = ({ char, kind }: { char: string; kind: keyof typeof measured }) =>
     allowFontScaling={false}
     onLayout={({ nativeEvent: { layout } }) => {
       if (layout.width === 0) return;
-      measured[kind] = kind === 'char' ? layout.width / 11 : (layout.width - measured.char) / 10;
+      const width = kind === 'char' ? layout.width / 11 : (layout.width - measured.char) / 10;
+      if (measured[kind] === width) return;
+      measured[kind] = width;
+      if (kind === 'wide') watchers.forEach((watcher) => watcher());
     }}
   >
     {/* 끝의 빈칸은 폭에서 빠질 수 있어서 0을 붙인다 */}
@@ -106,6 +118,8 @@ export const CodeLine = memo(function CodeLine({
   labelColor = colors.lineNumber,
   marked,
 }: LineProps) {
+  const wide = useWide();
+
   return (
     <View style={[styles.line, { backgroundColor: background }]}>
       {marked && (
@@ -124,7 +138,7 @@ export const CodeLine = memo(function CodeLine({
       >
         {tokens.map((token, index) => (
           <Text key={index} style={{ color: token.color, fontWeight: token.bold ? '700' : '400' }}>
-            {token.text}
+            <KoreanRuns text={token.text} size={14} bold={token.bold} cell={wide} />
           </Text>
         ))}
       </Text>

@@ -1,8 +1,8 @@
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { Result } from '../commit';
-import { fileName, folderName } from '../files';
 import { colors, gutter } from '../theme';
 import { Button, SecondaryButton } from './Button';
+import { FileBoxes } from './FileBoxes';
 import { SheetLabel, SheetTitle } from './Sheet';
 import { Text } from './Text';
 
@@ -26,21 +26,7 @@ export function ConflictSheet({ branch, result, busy, onChoose, onNewBranch }: P
         {`${branch}에 올라온 ${commits} 같은 곳을 고쳤어요.\n내가 고친 내용은 그대로 있어요.`}
       </Text>
       <SheetLabel>겹친 파일</SheetLabel>
-      <View style={styles.files}>
-        {result.clashes.slice(0, 4).map(({ draft: { path } }) => (
-          <View key={path} style={styles.file}>
-            <Text style={styles.name} numberOfLines={1}>
-              {fileName(path)}
-            </Text>
-            <Text style={styles.folder} numberOfLines={1}>
-              {folderName(path)}
-            </Text>
-          </View>
-        ))}
-        {result.clashes.length > 4 && (
-          <Text style={styles.folder}>{`외 ${result.clashes.length - 4}개`}</Text>
-        )}
-      </View>
+      <FileBoxes paths={result.clashes.map(({ draft }) => draft.path)} />
       <View style={styles.actions}>
         <Button
           label="직접 고르기"
@@ -61,18 +47,5 @@ export function ConflictSheet({ branch, result, busy, onChoose, onNewBranch }: P
 
 const styles = StyleSheet.create({
   text: { marginTop: 10, fontSize: 16, lineHeight: 24, color: colors.sub },
-  files: { gap: 8 },
-  file: {
-    height: 52,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    borderRadius: 12,
-    backgroundColor: colors.field,
-  },
-  name: { flexShrink: 1, fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.text },
-  folder: { flexShrink: 1, fontSize: 14, lineHeight: 20, color: colors.sub },
   actions: { marginTop: 28, gap: 8 },
 });

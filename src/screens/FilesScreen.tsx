@@ -9,9 +9,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AI_BUTTON, AiButton } from '../components/AiButton';
 import { FileRow } from '../components/FileRow';
 import { HeaderButton } from '../components/HeaderButton';
-import { NewFileIcon, SearchIcon } from '../components/Icons';
+import { NewFileIcon, SearchIcon, TerminalIcon } from '../components/Icons';
 import { NameSheet } from '../components/NameSheet';
 import { Text } from '../components/Text';
 import { WorkHeader } from '../components/WorkHeader';
@@ -33,10 +34,14 @@ type Props = {
   token: string;
   project: Project;
   drafts: Draft[];
+  env: string[]; // PC에서 이어받은 .env. 커밋하지 않아서 수정됨으로 보이지 않는다
   version: number; // 커밋하면 커져서 목록을 다시 불러온다
+  onList: (list: FileList) => void;
   onOpen: (file: RepoFile, commit: string) => void;
   onCreate: (path: string, commit: string) => void;
   onChanges: () => void;
+  onAi: () => void;
+  onTerminal?: () => void; // GitHub 레포가 없으면 쓸 수 없다
   onBack: () => void;
   onExpired: () => void;
 };
@@ -45,10 +50,14 @@ export function FilesScreen({
   token,
   project,
   drafts,
+  env,
   version,
+  onList,
   onOpen,
   onCreate,
   onChanges,
+  onAi,
+  onTerminal,
   onBack,
   onExpired,
 }: Props) {
@@ -67,13 +76,14 @@ export function FilesScreen({
       const next = await fetchFiles(token, project);
       if (!active.current) return;
       setList(next);
+      onList(next);
       setFailed(false);
     } catch (error) {
       if (!active.current) return;
       if (error instanceof GitHubError && error.status === 401) onExpired();
       else setFailed(true);
     }
-  }, [token, project, onExpired]);
+  }, [token, project, onList, onExpired]);
 
   useEffect(() => {
     active.current = true;
@@ -110,8 +120,9 @@ export function FilesScreen({
   const searching = query.trim() !== '';
   const files = useMemo(() => {
     const added = drafts.filter((draft) => !draft.sha).map((draft) => draft.path);
-    return list && withAdded(list.files, added);
-  }, [list, drafts]);
+    const deleted = new Set(drafts.filter((draft) => draft.deleted).map((draft) => draft.path));
+    return list && withAdded(list.files, [...added, ...env]).filter(({ path }) => !deleted.has(path));
+  }, [list, drafts, env]);
   const rows = useMemo(() => visibleFiles(files ?? [], open, query), [files, open, query]);
   const changed = useMemo(() => {
     const paths = new Map<string, 'changed' | 'added'>();
@@ -144,9 +155,16 @@ export function FilesScreen({
     <View style={[styles.screen, { paddingTop: Math.max(insets.top - 6, 8) }]}>
       <WorkHeader title={project.name} subtitle={project.branch} onBack={onBack}>
         {!!list?.commit && (
-          <HeaderButton label="새 파일" onPress={() => setCreating(true)}>
-            <NewFileIcon />
-          </HeaderButton>
+          <>
+            {onTerminal && (
+              <HeaderButton label="터미널" onPress={onTerminal}>
+                <TerminalIcon />
+              </HeaderButton>
+            )}
+            <HeaderButton label="새 파일" onPress={() => setCreating(true)}>
+              <NewFileIcon />
+            </HeaderButton>
+          </>
         )}
         {drafts.length > 0 && <HeaderButton label={`변경 ${drafts.length}`} onPress={onChanges} />}
       </WorkHeader>
@@ -166,7 +184,7 @@ export function FilesScreen({
       </View>
       <FlatList
         style={styles.list}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 + AI_BUTTON }}
         data={failed && !files ? [] : rows}
         keyExtractor={(file) => file.path}
         getItemLayout={(_, index) => ({ length: 38, offset: 38 * index, index })}
@@ -194,6 +212,7 @@ export function FilesScreen({
           />
         )}
       />
+      {!!list?.commit && <AiButton onPress={onAi} />}
       {creating && (
         <NameSheet
           title="새 파일"

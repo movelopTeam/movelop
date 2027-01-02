@@ -8,6 +8,7 @@ export type Project = {
   branch: string;
   updatedAt: number;
   canRename: boolean;
+  local?: boolean; // GitHub 레포 없이 PC에만 있다
 };
 
 export type Cache = { user: User; projects: Project[] };

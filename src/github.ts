@@ -1,9 +1,10 @@
 import { GITHUB_CLIENT_ID } from './config';
 import type { RepoFile } from './files';
+import { fetchLocalFiles, localFile } from './handoff/local';
 import type { Project } from './projects';
 
 const API = 'https://api.github.com';
-const SCOPE = 'read:user repo';
+const SCOPE = 'user repo codespace'; // user는 Codespaces 사용량을 읽는 데만 쓴다
 
 export type User = { login: string; avatarUrl: string };
 
@@ -132,7 +133,7 @@ async function request(
   return response;
 }
 
-const api = async (token: string, path: string, options?: Options) =>
+export const api = async (token: string, path: string, options?: Options) =>
   (await request(token, path, options)).json();
 
 function toProject(repo: Repo, login: string): Project {
@@ -209,6 +210,7 @@ export const fetchTree = (
 export type FileList = { commit: string; files: RepoFile[] };
 
 export async function fetchFiles(token: string, project: Project): Promise<FileList> {
+  if (project.local) return fetchLocalFiles(token, project.id);
   try {
     const commit = await fetchHead(token, project);
     const { tree } = await fetchTree(token, project, commit);
@@ -229,6 +231,10 @@ export async function fetchFiles(token: string, project: Project): Promise<FileL
 }
 
 export async function fetchCode(token: string, project: Project, sha: string) {
+  if (project.local) {
+    const { content, base64 } = localFile(project.id, sha);
+    return base64 ? '\0' : content;
+  }
   const response = await request(token, `/repos/${project.fullName}/git/blobs/${sha}`, {
     accept: 'application/vnd.github.raw+json',
   });
@@ -251,7 +257,17 @@ export async function countCommits(token: string, project: Project, from: string
   return data.ahead_by as number;
 }
 
-export type Upload = { path: string; mode: string; text: string };
+// 글이 아닌 파일을 먼저 올리고 sha를 받는다
+export const uploadBlob = async (token: string, project: Project, content: string) =>
+  (
+    await api(token, `/repos/${project.fullName}/git/blobs`, {
+      method: 'POST',
+      body: { content, encoding: 'base64' },
+    })
+  ).sha as string;
+
+// sha가 있으면 이미 올려 둔 파일이고, null이면 지운다
+export type Upload = { path: string; mode: string; text: string; sha?: string | null };
 
 // parent 바로 다음에 커밋을 만들어 올린다. newBranch가 있으면 그 이름의 브랜치를 새로 만든다.
 // 그 사이 브랜치가 바뀌었으면 덮어쓰지 않고 GitHub가 422로 거절한다
@@ -271,7 +287,12 @@ export async function push(
     method: 'POST',
     body: {
       base_tree: before.tree.sha,
-      tree: files.map(({ path, mode, text }) => ({ path, mode, type: 'blob', content: text })),
+      tree: files.map(({ path, mode, text, sha }) => ({
+        path,
+        mode,
+        type: 'blob',
+        ...(sha === undefined ? { content: text } : { sha }),
+      })),
     },
   });
   const commit = await api(token, `${git}/commits`, {

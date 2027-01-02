@@ -10,8 +10,8 @@ type Props = { draft: Draft; divider: boolean; onPress: () => void };
 
 export function ChangeRow({ draft, divider, onPress }: Props) {
   const { added, removed } = useMemo(
-    () => countChanges(draft.base, draft.text),
-    [draft.base, draft.text],
+    () => (draft.base64 ? { added: 0, removed: 0 } : countChanges(draft.base, draft.text)),
+    [draft.base, draft.text, draft.base64],
   );
   const folder = folderName(draft.path);
 
@@ -31,8 +31,12 @@ export function ChangeRow({ draft, divider, onPress }: Props) {
           </Text>
         )}
       </View>
-      <NativeText style={[styles.count, { color: colors.added }]}>+{added}</NativeText>
-      <NativeText style={[styles.count, { color: colors.danger }]}>−{removed}</NativeText>
+      {!draft.base64 && (
+        <>
+          <NativeText style={[styles.count, { color: colors.added }]}>+{added}</NativeText>
+          <NativeText style={[styles.count, { color: colors.danger }]}>−{removed}</NativeText>
+        </>
+      )}
     </Pressable>
   );
 }

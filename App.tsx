@@ -5,6 +5,9 @@ import { Alert, StyleSheet, View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { clearAI, clearSession } from './src/ai/settings';
+import { clearCodespaces, wakeCodespace } from './src/codespaces';
+import { clearLocal } from './src/handoff/local';
+import { clearBackupSession } from './src/handoff/server';
 import { clearMedia } from './src/media';
 import { clearCache, type Project } from './src/projects';
 import { AiSettingsScreen } from './src/screens/AiSettingsScreen';
@@ -31,7 +34,10 @@ export default function App() {
 
   const leaveSplash = useCallback(async () => {
     const saved = await loadToken().catch(() => null);
-    if (saved) setToken(saved);
+    if (saved) {
+      setToken(saved);
+      wakeCodespace(saved).catch(() => {});
+    }
     setScreen(saved ? 'main' : 'start');
   }, []);
 
@@ -44,7 +50,10 @@ export default function App() {
   const leave = useCallback(() => {
     clearToken().catch(() => {});
     clearCache();
+    clearCodespaces();
     clearMedia();
+    clearBackupSession();
+    clearLocal();
     setToken('');
     setProject(null);
     setAiOpen(false);
@@ -66,7 +75,13 @@ export default function App() {
 
   const closeProject = useCallback(() => setProject(null), []);
 
-  const showStart = useCallback(() => setScreen('start'), []);
+  // 이미 로그인한 채로 권한만 더 받으러 왔으면 취소했을 때 그대로 돌아간다
+  const cancelLogin = useCallback(() => setScreen(token ? 'main' : 'start'), [token]);
+
+  const loginAgain = useCallback(() => {
+    setProject(null);
+    setScreen('login');
+  }, []);
 
   return (
     <SafeAreaProvider>
@@ -74,7 +89,7 @@ export default function App() {
         <StatusBar style={visible === 'splash' ? 'auto' : 'dark'} />
         {visible === 'splash' && <SplashScreen onDone={leaveSplash} />}
         {visible === 'start' && <StartScreen onStart={() => setScreen('login')} />}
-        {visible === 'login' && <LoginScreen onLogin={login} onCancel={showStart} />}
+        {visible === 'login' && <LoginScreen onLogin={login} onCancel={cancelLogin} />}
         {visible === 'main' && (
           <MainScreen
             token={token}
@@ -94,6 +109,7 @@ export default function App() {
               onAiSettings={openAi}
               onBack={closeProject}
               onExpired={expire}
+              onLogin={loginAgain}
             />
           </View>
         )}

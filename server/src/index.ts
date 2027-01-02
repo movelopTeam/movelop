@@ -1,4 +1,15 @@
-import { type EditRequest, FREE_CONTEXT, MAX_REQUEST } from '../../src/ai/prompt';
+import {
+  type Ask,
+  type FileText,
+  FREE_CONTEXT,
+  FREE_FILES,
+  FREE_PATHS,
+  MAX_ANSWER,
+  MAX_FILES,
+  MAX_REQUEST,
+  MAX_TALK,
+  type Turn,
+} from '../../src/ai/prompt';
 import type { Quota } from './quota';
 import { issue, verify } from './session';
 
@@ -53,13 +64,44 @@ async function startSession(request: Request, env: Env) {
   return Response.json({ session: await issue(env.SESSION_SECRET, id) });
 }
 
-function editOf(data: any): EditRequest | null {
-  const { path, before, target, after, picked, request } = data ?? {};
-  const all = [path, before, target, after, picked, request];
-  if (!all.every((value) => typeof value === 'string') || !request.trim()) return null;
-  if (request.length > MAX_REQUEST || path.length > 1_000 || picked.length > target.length) return null;
-  if (before.length + target.length + after.length > FREE_CONTEXT) return null;
-  return { path, before, target, after, picked, request };
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length <= max;
+
+function talkOf(talk: unknown): Turn[] | null {
+  if (!Array.isArray(talk) || talk.length > MAX_TALK) return null;
+  const valid = (turn: any) => isText(turn?.question, MAX_REQUEST) && isText(turn.answer, MAX_ANSWER);
+  return talk.every(valid) ? talk.map(({ question, answer }) => ({ question, answer })) : null;
+}
+
+// 정한 항목만 골라 담고, 길이가 넘으면 받지 않는다
+function askOf(data: any): Ask | null {
+  const { kind, request } = data ?? {};
+  if (!isText(request, MAX_REQUEST) || !request.trim()) return null;
+  if (kind === 'edit') {
+    const { path, before, target, after, picked } = data;
+    if (!isText(path, 1_000)) return null;
+    if (![before, target, after, picked].every((value) => isText(value, FREE_CONTEXT))) return null;
+    if (picked.length > target.length) return null;
+    if (before.length + target.length + after.length > FREE_CONTEXT) return null;
+    return { kind, path, before, target, after, picked, request };
+  }
+  const talk = talkOf(data.talk);
+  if (!talk) return null;
+  if (kind === 'pick') {
+    const { paths, open } = data;
+    if (!isText(paths, FREE_PATHS) || !isText(open, 1_000)) return null;
+    return { kind, paths, open, limit: FREE_FILES, talk, request };
+  }
+  if (kind === 'files') {
+    const { files, creates } = data;
+    if (!Array.isArray(files) || files.length > MAX_FILES || typeof creates !== 'boolean') return null;
+    const valid = (file: any) => isText(file?.path, 1_000) && isText(file.text, FREE_FILES);
+    if (!files.every(valid)) return null;
+    const sent = files.map(({ path, text }: FileText) => ({ path, text }));
+    if (sent.reduce((sum, { text }) => sum + text.length, 0) > FREE_FILES) return null;
+    return { kind, files: sent, creates, talk, request };
+  }
+  return null;
 }
 
 async function runEdit(request: Request, env: Env) {
@@ -67,10 +109,10 @@ async function runEdit(request: Request, env: Env) {
   const user = await verify(env.SESSION_SECRET, session);
   if (!user) return fail(401, 'session');
   if (!isTester(env, String(user))) return fail(403, 'closed');
-  const edit = editOf(await readJson(request));
-  if (!edit) return fail(400, 'bad_request');
+  const ask = askOf(await readJson(request));
+  if (!ask) return fail(400, 'bad_request');
 
-  const outcome = await env.QUOTA.get(env.QUOTA.idFromName('all')).edit(user, edit);
+  const outcome = await env.QUOTA.get(env.QUOTA.idFromName('all')).run(user, ask);
   return 'error' in outcome
     ? fail(STATUS[outcome.error], outcome.error)
     : Response.json(outcome.result);
